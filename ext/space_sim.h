@@ -9,8 +9,10 @@
 #include <unordered_set>
 
 #include <godot_cpp/classes/mesh_instance3d.hpp>
+#include <godot_cpp/classes/multi_mesh_instance3d.hpp>
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/classes/texture2d_array.hpp>
 
 // Мост между ядром и Godot. Мир рисуется в осях текущего спутника, начало координат — в центре корабля:
 // все большие числа остаются в ядре (double), в Godot попадают только разности.
@@ -36,10 +38,13 @@ public:
     void set_detail(double d) { split = d; }
     double get_impact_time() const { return impact_time; }
 
-    void set_terrain_material(const godot::Ref<godot::ShaderMaterial>& m) { material = m; }
-    void update_terrain(const godot::Vector3& camera_offset);
+    void set_terrain_material(const godot::Ref<godot::ShaderMaterial>& m, int cache_layers);
+    void set_rocks(const godot::Ref<godot::Mesh>& mesh, const godot::Ref<godot::ShaderMaterial>& m) { rock_mesh = mesh; rock_material = m; }
+    void update_terrain(const godot::Vector3& camera_offset, double dt);
     int pending() const;
+    int cached() const { return int(nodes.size()); }
     int drawn() const { return drawn_count; }
+    int late() const { return late_count; } // участков, показанных грубее нужного: детали ещё не готовы
 
 protected:
     static void _bind_methods();
@@ -49,9 +54,12 @@ private:
         bool ready = false;
         sim::PatchKey key;
         sim::Vec3 center;
-        double radius = 0;
+        double radius = 0, fade = 1;
+        int layer = 0;
         godot::MeshInstance3D* mi = nullptr;
-        uint64_t used = 0;
+        godot::MultiMeshInstance3D* rocks = nullptr;
+        uint64_t used = 0, shown_at = 0;
+        bool fresh = false; // только что появился на экране
     };
     sim::Sim world;
     sim::Input input;
@@ -63,8 +71,13 @@ private:
     std::unordered_map<uint64_t, Node> nodes;
     std::vector<uint64_t> shown;
     uint64_t frame = 0;
-    int drawn_count = 0;
-    double split = 2.2; // чем больше, тем детальнее вдали
+    int drawn_count = 0, late_count = 0;
+    double split = 2.6; // чем больше, тем детальнее вдали
+    std::vector<int> free_layers;
+    std::vector<uint64_t> rocks_shown;
+    godot::Ref<godot::Texture2DArray> normals;
+    godot::Ref<godot::Mesh> rock_mesh;
+    godot::Ref<godot::ShaderMaterial> rock_material;
 
     std::vector<std::thread> workers;
     mutable std::mutex mtx;
@@ -76,6 +89,8 @@ private:
     bool stop = false;
 
     void worker();
+    bool take_layer(int& layer);
+    void drop(Node& n);
     void upload(const sim::PatchKey& k, const sim::PatchMesh& m);
-    void visit(const sim::PatchKey& k, const sim::Vec3& cam, std::vector<uint64_t>& out, std::vector<Job>& want);
+    void visit(const sim::PatchKey& k, const sim::Vec3& cam, std::vector<uint64_t>& out, std::vector<Job>& want, std::vector<uint64_t>& rocks);
 };

@@ -1,0 +1,68 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["m*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GODOT: https://github.com/godotengine/godot/releases/download/4.8-stable
+jobs:
+  windows-dll:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake --preset x64-release
+      - run: cmake --build --preset x64-release --parallel
+      - run: ctest --test-dir build/x64 -C Release --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dll
+          path: game/bin/spacesim.dll
+          if-no-files-found: error
+          retention-days: 3
+  game:
+    needs: windows-dll
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dll
+          path: game/bin
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build xvfb mesa-vulkan-drivers
+      - run: cmake --preset linux && cmake --build --preset linux && ctest --test-dir build/linux --output-on-failure
+      - name: Godot
+        run: |
+          curl -fsSL -o /tmp/godot.zip "$GODOT/Godot_v4.8-stable_linux.x86_64.zip"
+          curl -fsSL -o /tmp/templates.zip "$GODOT/Godot_v4.8-stable_export_templates.tpz"
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          T=~/.local/share/godot/export_templates/4.8.stable
+          mkdir -p "$T"
+          unzip -q -j /tmp/templates.zip templates/windows_release_x86_64.exe templates/version.txt -d "$T"
+          echo "G=/tmp/godot/Godot_v4.8-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Сборка игры
+        run: |
+          mkdir -p dist/SpaceSim
+          "$G" --headless --path game --import
+          "$G" --headless --path game --export-release Windows ../dist/SpaceSim/SpaceSim.exe
+          cp game/config.json dist/SpaceSim/
+          test -s dist/SpaceSim/SpaceSim.exe
+          test -s dist/SpaceSim/spacesim.dll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpaceSim-windows
+          path: dist/SpaceSim
+      - name: Снимки
+        run: |
+          mkdir -p shots
+          VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1) timeout 900 xvfb-run -a -s "-screen 0 1280x720x24" "$G" --path game --resolution 1280x720 --audio-driver Dummy -- --shots="$PWD/shots"
+          test -n "$(ls shots)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots

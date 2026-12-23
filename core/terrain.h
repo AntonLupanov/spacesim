@@ -10,6 +10,7 @@ public:
     explicit Terrain(double radius, uint32_t seed = 1);
     // Высота над средним радиусом, м. minWave — отбросить детали мельче этой длины волны (для дальних участков).
     double height(const Vec3& unitDir, double minWave = 0) const;
+    void heights(const Vec3* unitDirs, double* out, int count, double minWave) const; // то же для многих точек, быстрее
     double radius() const { return R; }
 
     // Тестовое ущелье: координаты вдоль (s) и поперёк (t) его дуги, м.

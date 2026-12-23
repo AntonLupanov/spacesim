@@ -1,6 +1,9 @@
 #include "space_sim.h"
 
+#include <chrono>
 #include <godot_cpp/classes/array_mesh.hpp>
+#include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/multi_mesh.hpp>
 #include <godot_cpp/core/class_db.hpp>
 
 using namespace godot;
@@ -9,9 +12,10 @@ using sim::Vec3;
 static Vector3 gv(const Vec3& v) { return Vector3(real_t(v.x), real_t(v.y), real_t(v.z)); }
 static Vec3 sv(const Vector3& v) { return {v.x, v.y, v.z}; }
 
-static constexpr int MAX_LEVEL = 11;       // клетка около 1,5 м
-static constexpr int UPLOADS_PER_FRAME = 5;
-static constexpr uint64_t KEEP_FRAMES = 600;
+static constexpr int MAX_LEVEL = 12;        // клетка около 2 м, точка карты нормалей 0,8 м
+static constexpr double UPLOAD_BUDGET_MS = 2.5; // не больше стольких мс кадра на загрузку участков
+static constexpr double PREFETCH = 1.25;    // во столько раз дальше границы перехода начинаем строить участок
+static constexpr double FADE_SECONDS = 0.6;
 
 SpaceSim::SpaceSim() {
     unsigned n = std::thread::hardware_concurrency();
@@ -115,7 +119,7 @@ Vector3 SpaceSim::to_view(const Vector3& v) const { return gv(world.cur().toFixe
 Vector3 SpaceSim::sun_direction() const {
     const auto& T = *world.terrain;
     const Vec3 up = T.canyonDir(18000, 0), along = sim::normalize(T.canyonDir(18100, 0) - up), side = sim::cross(up, along);
-    return gv(world.bodies[sim::ENCELADUS].toInertial(sim::normalize(up * 0.78 + side * 0.48 - along * 0.4), 400));
+    return gv(world.bodies[sim::ENCELADUS].toInertial(sim::normalize(up * 0.66 + side * 0.42 - along * 0.55), 400));
 }
 
 Array SpaceSim::sky_bodies() const {
@@ -170,8 +174,48 @@ int SpaceSim::pending() const {
     return int(jobs.size() + busy.size());
 }
 
+void SpaceSim::set_terrain_material(const Ref<ShaderMaterial>& m, int layers) {
+    material = m;
+    layers = std::max(256, std::min(layers, 2048));
+    Ref<Image> img = Image::create_empty(sim::PatchMesh::T, sim::PatchMesh::T, true, Image::FORMAT_RGH);
+    TypedArray<Image> all;
+    for (int i = 0; i < layers; ++i) all.push_back(img);
+    normals.instantiate();
+    normals->create_from_images(all);
+    material->set_shader_parameter("nmap", normals);
+    for (int i = layers; i-- > 0;) free_layers.push_back(i);
+}
+
+void SpaceSim::drop(Node& n) {
+    n.mi->queue_free();
+    if (n.rocks) n.rocks->queue_free();
+    free_layers.push_back(n.layer);
+}
+
+bool SpaceSim::take_layer(int& layer) {
+    if (free_layers.empty()) { // место кончилось: выбрасываем участки, которые дольше всех не нужны
+        std::vector<std::pair<uint64_t, uint64_t>> old;
+        for (auto& p : nodes)
+            if (p.second.ready && p.second.key.level > 0 && p.second.used + 2 < frame) old.push_back({p.second.used, p.first});
+        const size_t cnt = std::min<size_t>(old.size(), 48);
+        std::partial_sort(old.begin(), old.begin() + cnt, old.end());
+        for (size_t i = 0; i < cnt; ++i) {
+            drop(nodes[old[i].second]);
+            nodes.erase(old[i].second);
+        }
+    }
+    if (free_layers.empty()) return false;
+    layer = free_layers.back();
+    free_layers.pop_back();
+    return true;
+}
+
 void SpaceSim::upload(const sim::PatchKey& k, const sim::PatchMesh& m) {
+    int layer;
+    if (!take_layer(layer)) return;
+    static_assert(sizeof(Vector3) == 12, "ожидается обычная сборка Godot");
     static PackedInt32Array idx;
+    static PackedVector2Array uv;
     if (idx.is_empty()) {
         const auto& src = sim::patchIndices();
         idx.resize(int64_t(src.size()));
@@ -181,115 +225,195 @@ void SpaceSim::upload(const sim::PatchKey& k, const sim::PatchMesh& m) {
             idx.set(int64_t(i + 1), src[i + 2]);
             idx.set(int64_t(i + 2), src[i + 1]);
         }
+        const auto& u = sim::patchUVs();
+        uv.resize(int64_t(u.size() / 2));
+        memcpy(uv.ptrw(), u.data(), u.size() * 4);
     }
     PackedVector3Array v, n;
+    PackedFloat32Array mo;
     const int64_t cnt = int64_t(m.pos.size() / 3);
     v.resize(cnt);
     n.resize(cnt);
-    static_assert(sizeof(Vector3) == 12, "ожидается обычная сборка Godot");
+    mo.resize(cnt * 3);
     memcpy(v.ptrw(), m.pos.data(), m.pos.size() * 4);
     memcpy(n.ptrw(), m.nrm.data(), m.nrm.size() * 4);
+    memcpy(mo.ptrw(), m.morph.data(), m.morph.size() * 4);
     Array a;
     a.resize(Mesh::ARRAY_MAX);
     a[Mesh::ARRAY_VERTEX] = v;
     a[Mesh::ARRAY_NORMAL] = n;
+    a[Mesh::ARRAY_TEX_UV] = uv;
+    a[Mesh::ARRAY_CUSTOM0] = mo;
     a[Mesh::ARRAY_INDEX] = idx;
     Ref<ArrayMesh> mesh;
     mesh.instantiate();
-    mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, a);
+    mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, a, Array(), Dictionary(),
+                                  BitField<Mesh::ArrayFormat>(int64_t(Mesh::ARRAY_CUSTOM_RGB_FLOAT) << Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT));
+    mesh->set_custom_aabb(mesh->get_aabb().grow(real_t(m.maxMorph)));
+
+    PackedByteArray px;
+    px.resize(int64_t(m.nmap.size() * 2));
+    memcpy(px.ptrw(), m.nmap.data(), m.nmap.size() * 2);
+    Ref<Image> img = Image::create_from_data(sim::PatchMesh::T, sim::PatchMesh::T, false, Image::FORMAT_RGH, px);
+    img->generate_mipmaps();
+    normals->update_layer(img, layer);
+
     MeshInstance3D* mi = memnew(MeshInstance3D);
     mi->set_mesh(mesh);
     mi->set_material_override(material);
     mi->set_visible(false);
     add_child(mi);
     // Смещение участка по модулю 1024 м: узор мелких деталей непрерывен и не теряет точность.
-    auto md = [](double x) { return float(x - std::floor(x / 1024) * 1024); };
+    auto md = [](double x) { return float(x - std::floor(x / 65536) * 65536); };
     mi->set_instance_shader_parameter("patch_off", Vector3(md(m.center.x), md(m.center.y), md(m.center.z)));
     mi->set_instance_shader_parameter("patch_up", gv(sim::normalize(m.center)));
+    // Граница перехода к родителю и номер грани.
+    const double edge = k.level ? split * sim::patchSize(k.parent(), world.terrain->radius()) : 1e12;
+    mi->set_instance_shader_parameter("patch_lod", Vector3(float(edge), 1.0f, float(k.face)));
+
     Node& nd = nodes[k.id()];
     nd.ready = true;
     nd.key = k;
     nd.center = m.center;
     nd.radius = m.radius;
+    nd.layer = layer;
     nd.mi = mi;
     nd.used = frame;
+    if (!m.rocks.empty() && rock_mesh.is_valid()) {
+        Ref<MultiMesh> mm;
+        mm.instantiate();
+        mm->set_transform_format(MultiMesh::TRANSFORM_3D);
+        mm->set_mesh(rock_mesh);
+        mm->set_instance_count(int(m.rocks.size()));
+        PackedFloat32Array buf;
+        buf.resize(int64_t(m.rocks.size() * 12));
+        float* w = buf.ptrw();
+        const Vector3 up = gv(sim::normalize(m.center));
+        const Vector3 side = up.cross(Math::abs(up.y) < 0.9f ? Vector3(0, 1, 0) : Vector3(1, 0, 0)).normalized();
+        for (const sim::Rock& r : m.rocks) {
+            Basis b(side, up, side.cross(up));
+            b = b * Basis(Vector3(0, 1, 0), r.yaw) * Basis(Vector3(1, 0, 0), r.tilt);
+            b.scale_local(Vector3(r.size * (0.8f + 0.7f * r.stretch), r.size * 0.75f, r.size));
+            for (int i = 0; i < 3; ++i) {
+                *w++ = b.rows[i].x; *w++ = b.rows[i].y; *w++ = b.rows[i].z;
+                *w++ = float(i == 0 ? r.pos.x : i == 1 ? r.pos.y : r.pos.z);
+            }
+        }
+        mm->set_buffer(buf);
+        nd.rocks = memnew(MultiMeshInstance3D);
+        nd.rocks->set_multimesh(mm);
+        nd.rocks->set_material_override(rock_material);
+        nd.rocks->set_visible(false);
+        add_child(nd.rocks);
+    }
 }
 
-void SpaceSim::visit(const sim::PatchKey& k, const Vec3& cam, std::vector<uint64_t>& out, std::vector<Job>& want) {
+void SpaceSim::visit(const sim::PatchKey& k, const Vec3& cam, std::vector<uint64_t>& out, std::vector<Job>& want, std::vector<uint64_t>& rocks) {
     Node& n = nodes[k.id()];
     n.used = frame;
-    const double R = world.terrain->radius(), low = R - 2200, high = R + 2800;
+    const double R = world.terrain->radius(), low = R - 2200, high = R + 2800, size = sim::patchSize(k, R);
     const double dist = std::max(0.0, sim::length(cam - n.center) - n.radius), rc = std::max(sim::length(cam), low + 1);
     if (dist > std::sqrt(rc * rc - low * low) + std::sqrt(high * high - low * low)) return; // за горизонтом
-    if (k.level < MAX_LEVEL && dist < split * sim::patchSize(k, R)) {
+    if (n.rocks) rocks.push_back(k.id());
+    if (k.level < MAX_LEVEL && dist < PREFETCH * split * size) {
         bool all = true;
         for (int i = 0; i < 4; ++i) {
             sim::PatchKey c = k.child(i);
             auto it = nodes.find(c.id());
             if (it == nodes.end() || !it->second.ready) {
                 all = false;
-                want.push_back({dist / sim::patchSize(k, R) + k.level * 0.05, c});
+                want.push_back({dist / size + k.level * 0.02, c});
             } else {
                 it->second.used = frame;
             }
         }
-        if (all) {
-            for (int i = 0; i < 4; ++i) visit(k.child(i), cam, out, want);
+        if (all && dist < split * size) {
+            for (int i = 0; i < 4; ++i) visit(k.child(i), cam, out, want, rocks);
             return;
         }
+        if (dist < split * size) ++late_count;
     }
     out.push_back(k.id());
 }
 
-void SpaceSim::update_terrain(const Vector3& camera_offset) {
+void SpaceSim::update_terrain(const Vector3& camera_offset, double dt) {
     ++frame;
+    late_count = 0;
     if (world.body != sim::ENCELADUS) {
         for (uint64_t id : shown) nodes[id].mi->set_visible(false);
+        for (uint64_t id : rocks_shown) nodes[id].rocks->set_visible(false);
         shown.clear();
+        rocks_shown.clear();
         drawn_count = 0;
         return;
     }
-    std::vector<std::pair<sim::PatchKey, sim::PatchMesh>> got;
-    {
-        std::lock_guard<std::mutex> l(mtx);
-        for (int i = 0; i < UPLOADS_PER_FRAME && !done.empty(); ++i) {
+    const auto t0 = std::chrono::steady_clock::now();
+    while (true) {
+        std::pair<sim::PatchKey, sim::PatchMesh> got;
+        {
+            std::lock_guard<std::mutex> l(mtx);
+            if (done.empty()) break;
             busy.erase(done.front().first.id());
-            got.push_back(std::move(done.front()));
+            got = std::move(done.front());
             done.pop_front();
         }
+        auto it = nodes.find(got.first.id());
+        if (it == nodes.end() || !it->second.ready) upload(got.first, got.second);
+        if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > UPLOAD_BUDGET_MS) break;
     }
-    for (auto& g : got) if (!nodes.count(g.first.id()) || !nodes[g.first.id()].ready) upload(g.first, g.second);
     for (int f = 0; f < 6; ++f) { // корневые участки нужны всегда
         sim::PatchKey k{f, 0, 0, 0};
         if (!nodes.count(k.id())) upload(k, sim::buildPatch(*world.terrain, k));
     }
     const Vec3 me = world.cur().toFixed(world.s.r, world.t), cam = me + sv(camera_offset);
-    std::vector<uint64_t> next;
+    material->set_shader_parameter("cam_pos", camera_offset);
+    if (rock_material.is_valid()) rock_material->set_shader_parameter("cam_pos", camera_offset);
+    std::vector<uint64_t> next, rocks;
     std::vector<Job> want;
-    for (int f = 0; f < 6; ++f) visit({f, 0, 0, 0}, cam, next, want);
+    for (int f = 0; f < 6; ++f) visit({f, 0, 0, 0}, cam, next, want, rocks);
     {
         std::lock_guard<std::mutex> l(mtx);
         jobs.clear(); // очередь каждый кадр новая: устаревшие запросы отпадают сами
         for (auto& w : want) if (!busy.count(w.key.id())) jobs.push_back(w);
     }
     cv.notify_all();
-    for (uint64_t id : shown) nodes[id].mi->set_visible(false);
     for (uint64_t id : next) {
         Node& n = nodes[id];
-        n.mi->set_position(gv(n.center - me));
-        n.mi->set_visible(true);
+        n.fresh = n.shown_at + 1 != frame;
+        n.shown_at = frame;
     }
+    for (uint64_t id : shown) {
+        auto it = nodes.find(id);
+        if (it != nodes.end() && it->second.shown_at != frame) it->second.mi->set_visible(false);
+    }
+    for (uint64_t id : next) {
+        Node& n = nodes[id];
+        const bool fresh = n.fresh;
+        if (fresh) {
+            const Node& p = nodes[n.key.parent().id()];
+            // Участок догрузился позже, чем был нужен: начинаем с формы родителя и плавно уточняем.
+            n.fade = p.shown_at + 1 == frame && n.key.level ? 0.0 : 1.0;
+            n.mi->set_instance_shader_parameter("patch_tex", Vector4(float(n.layer), float(p.layer), 0.5f * (n.key.x & 1), 0.5f * (n.key.y & 1)));
+            n.mi->set_visible(true);
+        }
+        if (fresh || n.fade < 1) {
+            if (!fresh) n.fade = std::min(1.0, n.fade + dt / FADE_SECONDS);
+            const double edge = n.key.level ? split * sim::patchSize(n.key.parent(), world.terrain->radius()) : 1e12;
+            n.mi->set_instance_shader_parameter("patch_lod", Vector3(float(edge), float(n.fade), float(n.key.face)));
+        }
+        n.mi->set_position(gv(n.center - me));
+    }
+    for (uint64_t id : rocks_shown) {
+        auto it = nodes.find(id);
+        if (it != nodes.end() && it->second.used != frame) it->second.rocks->set_visible(false);
+    }
+    for (uint64_t id : rocks) {
+        nodes[id].rocks->set_position(gv(nodes[id].center - me));
+        nodes[id].rocks->set_visible(true);
+    }
+    rocks_shown.swap(rocks);
     shown.swap(next);
     drawn_count = int(shown.size());
-    if (frame % 60 == 0)
-        for (auto it = nodes.begin(); it != nodes.end();) {
-            if (it->second.key.level > 0 && it->second.used + KEEP_FRAMES < frame) {
-                it->second.mi->queue_free();
-                it = nodes.erase(it);
-            } else {
-                ++it;
-            }
-        }
 }
 
 void SpaceSim::_bind_methods() {
@@ -307,8 +431,11 @@ void SpaceSim::_bind_methods() {
     ClassDB::bind_method(D_METHOD("sun_direction"), &SpaceSim::sun_direction);
     ClassDB::bind_method(D_METHOD("set_detail", "detail"), &SpaceSim::set_detail);
     ClassDB::bind_method(D_METHOD("get_impact_time"), &SpaceSim::get_impact_time);
-    ClassDB::bind_method(D_METHOD("set_terrain_material", "material"), &SpaceSim::set_terrain_material);
-    ClassDB::bind_method(D_METHOD("update_terrain", "camera_offset"), &SpaceSim::update_terrain);
+    ClassDB::bind_method(D_METHOD("set_terrain_material", "material", "cache_layers"), &SpaceSim::set_terrain_material);
+    ClassDB::bind_method(D_METHOD("update_terrain", "camera_offset", "dt"), &SpaceSim::update_terrain);
+    ClassDB::bind_method(D_METHOD("set_rocks", "mesh", "material"), &SpaceSim::set_rocks);
+    ClassDB::bind_method(D_METHOD("cached"), &SpaceSim::cached);
     ClassDB::bind_method(D_METHOD("pending"), &SpaceSim::pending);
     ClassDB::bind_method(D_METHOD("drawn"), &SpaceSim::drawn);
+    ClassDB::bind_method(D_METHOD("late"), &SpaceSim::late);
 }

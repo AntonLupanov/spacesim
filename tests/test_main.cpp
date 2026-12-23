@@ -61,7 +61,7 @@ static void testWarpEqualsRealtime() {
 static void testSoi() {
     Sim m;
     m.startOrbit(ENCELADUS, 10000);
-    m.s.v = m.s.v * 1.8;
+    m.s.v = m.s.v * 2.2;
     Input in;
     auto global = [&] {
         if (m.body == SATURN) return m.s;
@@ -127,15 +127,37 @@ static void testPatches() {
     // Соседи одного уровня сходятся на общей границе.
     Vec3 a = patchDir({4, 6, 10, 7}, 1, 0.3), b = patchDir({4, 6, 11, 7}, 0, 0.3);
     CHECK(length(a - b) * t.radius() < 1e-6, "граница участков");
-    // Мелкий участок совпадает с поверхностью, по которой считаются столкновения.
-    const double sC = 30000;
-    Vec3 d = t.canyonDir(sC, Terrain::canyonCenter(sC));
+    // Переход между уровнями: вершины ребёнка со сдвигом morph лежат точно на поверхности родителя.
+    const Vec3 d = t.canyonDir(30000, Terrain::canyonCenter(30000));
+    PatchKey near{0, 9, 0, 0};
+    double best = -1;
+    for (int f = 0; f < 6; ++f)
+        for (int y = 0; y < 512; ++y)
+            for (int x = 0; x < 512; ++x) {
+                PatchKey k{f, 9, x, y};
+                double c = dot(patchDir(k, 0.5, 0.5), d);
+                if (c > best) best = c, near = k;
+            }
+    PatchMesh par = buildPatch(t, near);
+    double err = 0;
+    for (int c = 0; c < 4; ++c) {
+        PatchKey ck = near.child(c);
+        PatchMesh ch = buildPatch(t, ck);
+        const int N = PatchMesh::N, V = N + 1;
+        auto P = [&](const PatchMesh& m, const std::vector<float>& a, int i) { (void)m; return Vec3{a[i * 3], a[i * 3 + 1], a[i * 3 + 2]}; };
+        for (int j = 0; j < V; j += 2)
+            for (int i = 0; i < V; i += 2) {
+                Vec3 a = ch.center + P(ch, ch.pos, j * V + i) + P(ch, ch.morph, j * V + i);
+                Vec3 b2 = par.center + P(par, par.pos, (j / 2 + (ck.y & 1) * N / 2) * V + i / 2 + (ck.x & 1) * N / 2);
+                err = std::max(err, length(a - b2));
+            }
+    }
+    CHECK(err < 0.01, "переход между уровнями рвётся на %g м", err);
     auto t0 = std::chrono::steady_clock::now();
-    const int cnt = 200;
-    for (int i = 0; i < cnt; ++i) buildPatch(t, {4, 11, 700 + i, 900});
+    const int cnt = 40;
+    for (int i = 0; i < cnt; ++i) buildPatch(t, {near.face, 11, near.x * 4 + i % 4, near.y * 4 + i / 4 % 4});
     double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / cnt;
-    std::printf("участок рельефа строится за %.2f мс на одном ядре\n", ms);
-    (void)d;
+    std::printf("участок рельефа в ущелье строится за %.1f мс на одном ядре\n", ms);
 }
 
 static void testLanding() {

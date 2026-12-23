@@ -21,8 +21,8 @@ struct Body {
     Vec3 surfaceVel(const Vec3& r) const { return cross({0, omega, 0}, r); }
 };
 
-struct Scale { // «как в KSP»: расстояния 1/10, спутники 1/4 с усиленной гравитацией
-    double distance = 0.1, moonRadius = 0.25, moonGravity = 4, titanGravity = 1.5;
+struct Scale { // 1 — реальные размеры, расстояния и гравитация
+    double distance = 1, moonRadius = 1, moonGravity = 1, titanGravity = 1;
 };
 enum BodyId { SATURN, MIMAS, ENCELADUS, TETHYS, DIONE, RHEA, TITAN };
 std::vector<Body> makeSaturnSystem(const Scale& s = {});

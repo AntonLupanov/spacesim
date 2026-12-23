@@ -1,7 +1,7 @@
 extends Node3D
 # Тест «с орбиты в ущелье»: управление, камера, свет и приборы. Вся физика — в ядре на C++.
 
-const WARPS := [1.0, 2.0, 4.0, 10.0, 50.0, 100.0, 1000.0, 10000.0]
+const WARPS := [1.0, 2.0, 4.0, 10.0, 50.0, 100.0, 1000.0, 10000.0, 100000.0]
 
 var sim: SpaceSim
 var ship: Node3D
@@ -11,6 +11,8 @@ var sun: DirectionalLight3D
 var env: Environment
 var sky_mat: ShaderMaterial
 var ring_mat: ShaderMaterial
+var saturn_mat: ShaderMaterial
+var loading := 0.0 # с; пока рельеф у старта не построен, время стоит
 var far := {}
 var cfg := {}
 var throttle := 0.0
@@ -63,30 +65,41 @@ func _ready() -> void:
 	env.sky.sky_material = sky_mat
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.62, 0.66, 0.72) # отсвет Сатурна и льда
-	env.ambient_light_energy = 0.09
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.ambient_light_energy = 0.15
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.0
+	env.ssao_enabled = view.get("ssao", true)
+	env.ssao_radius = 6.0
+	env.ssao_intensity = 2.5
 	env.glow_enabled = true
 	env.glow_intensity = 0.15
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 	sun = DirectionalLight3D.new()
-	sun.light_energy = 1.05
+	sun.light_energy = 1.55
+	sun.light_color = Color(1.0, 0.97, 0.92)
+	sun.shadow_normal_bias = 2.5
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = view.get("shadow_distance", 12000)
+	sun.directional_shadow_max_distance = view.get("shadow_distance", 16000)
 	sun.directional_shadow_split_1 = 0.012
 	sun.directional_shadow_split_2 = 0.07
 	sun.directional_shadow_split_3 = 0.3
-	sun.shadow_bias = 0.05
+	sun.shadow_bias = 0.1
 	add_child(sun)
 
 	sim = SpaceSim.new()
 	add_child(sim)
 	var tm := ShaderMaterial.new()
 	tm.shader = load("res://terrain.gdshader")
-	sim.set_terrain_material(tm)
+	tm.set_shader_parameter("ground", load("res://textures/ground.png"))
+	tm.set_shader_parameter("cliff", load("res://textures/cliff.png"))
+	sim.set_terrain_material(tm, int(view.get("terrain_cache", 2048)))
+	var rm := ShaderMaterial.new()
+	rm.shader = load("res://rock.gdshader")
+	sim.set_rocks(_rock_mesh(), rm)
 	sim.configure(cfg.get("ship", {}))
-	sim.set_detail(view.get("terrain_detail", 2.2))
+	sim.set_detail(view.get("terrain_detail", 2.6))
 	sun_dir = sim.sun_direction()
 	ship = Node3D.new()
 	ship.set_script(load("res://ship_model.gd"))
@@ -120,6 +133,26 @@ func _make_far() -> void:
 		_far_body(b["name"])
 	_far_body("Энцелад")
 
+func _rock_mesh() -> ArrayMesh: # глыба льда: помятая сфера с плоскими гранями
+	var s := SphereMesh.new()
+	s.radius = 0.5
+	s.height = 1.0
+	s.radial_segments = 9
+	s.rings = 5
+	var a := s.get_mesh_arrays()
+	var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var n := FastNoiseLite.new()
+	n.frequency = 1.1
+	n.seed = 5
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	for i in a[Mesh.ARRAY_INDEX]:
+		var p := v[i]
+		st.add_vertex(p * (1.0 + 0.75 * n.get_noise_3dv(p * 1.7)))
+	st.generate_normals()
+	return st.commit()
+
 func _far_body(n: String) -> void:
 	var m := MeshInstance3D.new()
 	var s := SphereMesh.new()
@@ -131,6 +164,10 @@ func _far_body(n: String) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://planet.gdshader")
 	mat.set_shader_parameter("banded", n == "Сатурн")
+	if n == "Сатурн":
+		mat.set_shader_parameter("bands", load("res://textures/saturn_bands.png"))
+		mat.set_shader_parameter("ring_tex", load("res://textures/rings.png"))
+		saturn_mat = mat
 	m.material_override = mat
 	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(m)
@@ -148,6 +185,7 @@ func _far_body(n: String) -> void:
 		r.mesh = st.commit()
 		ring_mat = ShaderMaterial.new()
 		ring_mat.shader = load("res://rings.gdshader")
+		ring_mat.set_shader_parameter("ring_tex", load("res://textures/rings.png"))
 		r.material_override = ring_mat
 		r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		m.add_child(r)
@@ -161,6 +199,7 @@ func _restart() -> void:
 	warp_i = 0
 	damp = true
 	surface = true
+	loading = 8.0
 	_log("старт")
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -221,6 +260,11 @@ func _process(dt: float) -> void:
 		_axis(KEY_K, KEY_I) - _joy(JOY_AXIS_RIGHT_Y),
 		_axis(KEY_H, KEY_N) + _btn(JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN)).clampf(-1, 1)
 	sim.set_controls(stick, rcs, throttle, damp, hold, surface)
+	loading -= dt
+	if loading > 0:
+		if loading < 7.5 and sim.pending() == 0:
+			loading = 0
+		dt = 0.0
 	var real: float = sim.advance(dt, WARPS[warp_i])
 	while warp_i > 0 and WARPS[warp_i] > real:
 		warp_i -= 1
@@ -229,8 +273,8 @@ func _process(dt: float) -> void:
 	stat_n += 1
 	stat_worst = maxf(stat_worst, dt)
 	if stat_t >= 5.0:
-		_log("кадров/с %.0f, худший кадр %.0f мс, обновление рельефа до %.1f мс, участков %d, в очереди %d, треугольников %d, видеопамять %.0f МБ" % [stat_n / stat_t,
-			stat_worst * 1000, terrain_ms, sim.drawn(), sim.pending(), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+		_log("кадров/с %.0f, худший кадр %.0f мс, обновление рельефа до %.1f мс, участков %d (в памяти %d), в очереди %d, треугольников %d, видеопамять %.0f МБ" % [stat_n / stat_t,
+			stat_worst * 1000, terrain_ms, sim.drawn(), sim.cached(), sim.pending(), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
 			Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0])
 		stat_t = 0
 		stat_n = 0
@@ -258,7 +302,7 @@ func _view(dt: float, force_path: bool) -> void:
 		cam.position = b * Vector3(0, 1.9, -6.2)
 		cam.basis = b * Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
 	var us := Time.get_ticks_usec()
-	sim.update_terrain(cam.position)
+	sim.update_terrain(cam.position, dt)
 	terrain_ms = maxf(terrain_ms, (Time.get_ticks_usec() - us) / 1000.0)
 	var sv: Vector3 = sim.to_view(sun_dir)
 	sun.look_at_from_position(Vector3.ZERO, -sv, Vector3.UP)
@@ -266,6 +310,7 @@ func _view(dt: float, force_path: bool) -> void:
 	sky_mat.set_shader_parameter("ax", sim.to_view(Vector3.RIGHT))
 	sky_mat.set_shader_parameter("az", sim.to_view(Vector3.BACK))
 	ring_mat.set_shader_parameter("sun", sv)
+	saturn_mat.set_shader_parameter("sun", sv)
 	for n in far:
 		far[n].visible = false
 	for s in sim.sky_bodies():
@@ -315,6 +360,8 @@ func _hud(d: Dictionary, b: Basis) -> void:
 	if st != last_status:
 		last_status = st
 		_log("статус %d, удар %.1f м/с, ущелье %.0f м" % [st, d["impact_speed"], d.get("canyon_s", 0.0)])
+	if loading > 0 and shots_dir == "":
+		hud.message = "Строю рельеф: осталось %d участков" % sim.pending()
 	hud.queue_redraw()
 
 # Снимки ключевых моментов для проверки без игрока: бот летит, кадры сохраняются в папку.
@@ -359,9 +406,12 @@ func _bench(k: float) -> void:
 	sim.set_bot(true)
 	for i in 700:
 		sim.advance(0.5, 1)
-	for i in 120:
+	for i in 1200: # ждём начальную загрузку
 		_view(0.016, false)
 		await get_tree().create_timer(0.016).timeout
+		if i > 5 and sim.pending() == 0: break
+	var late_frames := 0
+	var late_max := 0
 	var worst := 0.0
 	var sum := 0.0
 	var q := 0
@@ -375,12 +425,14 @@ func _bench(k: float) -> void:
 		sim.advance((now - prev) / 1e6, k)
 		prev = now
 		var us := Time.get_ticks_usec()
-		sim.update_terrain(Vector3.ZERO)
+		sim.update_terrain(Vector3.ZERO, 0.016)
 		var ms := (Time.get_ticks_usec() - us) / 1000.0
 		worst = maxf(worst, ms)
 		sum += ms
 		q = maxi(q, sim.pending())
+		late_frames += int(sim.late() > 0)
+		late_max = maxi(late_max, sim.late())
 		n += 1
-	print("проверка x%.0f: %d кадров, пройдено %.0f м, рельеф в среднем %.2f мс, худший %.2f мс, наибольшая очередь %d, участков %d" % [
-		k, n, sim.telemetry()["canyon_s"] - s0, sum / n, worst, q, sim.drawn()])
+	print("проверка x%.0f: %d кадров, пройдено %.0f м, рельеф в среднем %.2f мс, худший %.2f мс, наибольшая очередь %d, участков %d, кадров с опозданием %d (до %d участков)" % [
+		k, n, sim.telemetry()["canyon_s"] - s0, sum / n, worst, q, sim.drawn(), late_frames, late_max])
 	get_tree().quit()

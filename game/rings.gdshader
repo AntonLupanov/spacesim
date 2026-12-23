@@ -1,18 +1,15 @@
 shader_type spatial;
 render_mode cull_disabled, unshaded, shadows_disabled;
 uniform vec3 sun = vec3(0.0, 1.0, 0.0);
+uniform sampler2D ring_tex : filter_linear_mipmap_anisotropic, repeat_disable;
 varying vec3 p;
 void vertex() { p = VERTEX; }
 void fragment() {
-	// Радиусы в долях радиуса Сатурна: C, B, щель Кассини, A.
 	float r = length(p.xz);
-	float a = smoothstep(1.24, 1.28, r) * 0.22 + smoothstep(1.52, 1.54, r) * 0.65;
-	a *= 1.0 - 0.9 * smoothstep(1.94, 1.95, r) * (1.0 - smoothstep(2.02, 2.03, r));
-	a *= 1.0 - smoothstep(2.26, 2.27, r);
-	a *= 0.75 + 0.25 * sin(r * 160.0) * sin(r * 57.0);
-	vec3 m = p;
-	float along = dot(m, sun);
-	float sh = along < 0.0 ? smoothstep(0.98, 1.02, length(m - sun * along)) : 1.0;
-	ALBEDO = vec3(0.80, 0.72, 0.58) * (0.04 + 0.7 * sh);
-	ALPHA = clamp(a, 0.0, 1.0);
+	float a = texture(ring_tex, vec2(0.5, (r - 1.2) / 1.1)).r * step(1.2, r) * step(r, 2.3);
+	float along = dot(p, sun);
+	float sh = along < 0.0 ? smoothstep(0.985, 1.015, length(p - sun * along)) : 1.0; // тень планеты на кольцах
+	ALBEDO = mix(vec3(0.55, 0.47, 0.37), vec3(0.88, 0.80, 0.68), a) * (0.01 + 0.8 * sh);
+	// С ребра кольца тоньше пикселя: гасим, чтобы не было пунктира.
+	ALPHA = a * smoothstep(0.002, 0.02, abs(dot(NORMAL, VIEW)));
 }

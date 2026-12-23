@@ -20,9 +20,16 @@ Input CanyonBot::control(const Sim& sim) const {
     const Vec3 side = cross(up, along) * (dot(cross(up, along), T.canyonDir(s, t + 5) - T.canyonDir(s, t - 5)) > 0 ? 1.0 : -1.0);
     const double inside = smoothstep(-15000, 0, s);
     const double v = 155 + (cruise - 155) * inside;
-    const double h0 = targetAltitude(s, floorClear), h1 = targetAltitude(s + 10, floorClear);
+    // До входа в ущелье держимся над холмами впереди.
+    auto target = [&](double x) {
+        double h = targetAltitude(x, floorClear);
+        if (x < 9000)
+            for (double a = 0; a <= 3200; a += 400) h = std::max(h, T.height(T.canyonDir(x + a, Terrain::canyonCenter(x + a) * inside), 1500) + floorClear + 80);
+        return h;
+    };
+    const double h0 = target(s), h1 = target(s + 20);
     const double alt = sim.altitude();
-    Vec3 want = along * v + up * ((h1 - h0) / 10 * v + 0.25 * (h0 - alt)) +
+    Vec3 want = along * v + up * (clampd((h1 - h0) / 20, -0.5, 0.5) * v + 0.25 * (h0 - alt)) +
                 side * (Terrain::canyonCenterSlope(s) * v * inside + 0.25 * (Terrain::canyonCenter(s) * inside - t));
     const Vec3 vel = b.toFixed(sim.surfVel(), sim.t);
     const double r = length(sim.s.r);

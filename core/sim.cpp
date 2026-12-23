@@ -35,12 +35,12 @@ void Sim::startOrbit(int id, double alt) {
 }
 
 double Sim::maxWarp(const Input& in) const {
-    if (status != Status::Flying) return status == Status::Landed ? 10000 : 1;
+    if (status != Status::Flying) return status == Status::Landed ? 100000 : 1;
     if (in.throttle > 0 || length(in.rcs) > 0) return 4;
     const double c = clearance();
     if (body == ENCELADUS && c < 1500) return 4;
     if (body == ENCELADUS && c < 6000) return 50;
-    return 10000;
+    return 100000;
 }
 
 void Sim::rotateShip(double dt, const Input& in) {
