@@ -16,7 +16,8 @@ struct CombatParams {
     double coolTime = 60;            // с на полное остывание
     double coldGasG = 0.25;          // маневровые в тихом режиме
     int missiles = 8, decoys = 8, kaz = 4;
-    double missileAccelG = 25, missileDv = 3400, missileClosing = 2200; // м/с
+    double missileAccelG = 25, missileDv = 2700, missileClosing = 2200; // м/с
+    double missileSpread = 0.07;     // разброс запаса ракет: исход манёвра не предрешён
     double seekerEngine = 80000, seekerIdle = 30000, seekerSilent = 1500;
     double seeMissileBurn = 150000, seeMissileCoast = 25000;
     double kazRange = 150;           // м, на такой дальности сбивается ракета
@@ -102,6 +103,8 @@ public:
     explicit Pilot(int side) : side(side) {}
     void control(const Combat& c, double dt, Input& in, Command& cmd);
     double reaction = 0;     // с, с такой задержкой доходят решения: у бота нет человеческого опоздания
+    double standoff = 30000; // м, ближе не подходит: вблизи от ракеты не уйти
+    double hideAt = 13;      // с до удара, когда бросает манёвр и глушит двигатель
     double launchEvery = 40; // с между пусками
     const char* mood = "";
     bool useSilent = true, useDecoys = true, evade = true; // для проверки, что приёмы действительно помогают
@@ -112,6 +115,7 @@ private:
     void decide(const Combat& c, double dt, Input& in, Command& cmd);
     int side;
     double sinceLaunch = 30, sinceDecoy = 100, burnLeft = 0, radarLeft = 0, lost = 0, quiet = 0;
+    int threat = 0; // от какой ракеты уклоняемся: сторону выбираем один раз
     bool brake = false, hide = false;
     Vec3 burnDir;
 };

@@ -18,6 +18,7 @@ const RED := Color(1.0, 0.35, 0.3)
 const HELP_FIGHT := """Бой: собьёте противника раньше, чем он вас
 Двигатель выдаёт вас за 250 км, но путь непредсказуем. В тихом режиме вас видно
 только с 15 км, но путь легко рассчитать, а тепло копится. Горы закрывают обзор.
+Уклонение: полная тяга поперёк ракеты, как только до неё 20 с; позже 10 с не поможет.
 Пробел — ракета, F — ловушка (лучше без тяги), G — тихий режим, Y — радар
 4 — нос на противника, M — бой / свободный полёт, B — бот вместо вас
 
@@ -141,7 +142,7 @@ func _draw_fight() -> void:
 		var f := get_theme_default_font()
 		var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
 		draw_rect(Rect2(size.x / 2 - w / 2 - 14, 18, w + 28, 40), Color(0.35, 0, 0, 0.7))
-		_text(Vector2(size.x / 2 - w / 2, 46), t, RED if soon > 12 or Time.get_ticks_msec() % 400 < 250 else Color.WHITE, 24)
+		_text(Vector2(size.x / 2 - w / 2, 46), t, RED if soon > 20 or Time.get_ticks_msec() % 400 < 250 else Color.WHITE, 24)
 
 	# Свой корабль
 	var x := size.x - 342

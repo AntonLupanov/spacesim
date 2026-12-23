@@ -1,5 +1,6 @@
 // Дуэли двух автоматов: длительность и исход при текущих числах. Запуск: duels [сколько] [ключи]
 // Ключи: v — подробно; s, d, e — первый пилот не умеет тихий режим, ловушки, уклонение;
+// Третье и четвёртое числа: за сколько секунд до удара боты глушат двигатель и ближе скольких км не подходят; пятое — запас скорости ракеты, м/с.
 // i — первый ничего не делает, h — реагирует с опозданием 1,5 с, как человек, H — второй так же.
 #include "../core/combat.h"
 #include <cstdio>
@@ -18,13 +19,17 @@ int main(int argc, char** argv) {
     for (int k = 0; k < n; ++k) {
         Sim a(terrain);
         a.startCanyonApproach(-40000 + 1500 * (k % 9), 5000 + 400 * (k % 7));
-        Combat c(a, {}, uint32_t(k + 1));
+        CombatParams par;
+        if (argc > 5) par.missileDv = std::atof(argv[5]);
+        Combat c(a, par, uint32_t(k + 1));
         Pilot p0(0), p1(1);
         p0.useSilent = !has('s');
         p0.useDecoys = !has('d');
         p0.evade = !has('e');
         if (has('h')) p0.reaction = 1.5;
         if (has('H')) p1.reaction = 1.5;
+        if (argc > 3) p0.hideAt = p1.hideAt = std::atof(argv[3]);
+        if (argc > 4) p0.standoff = p1.standoff = std::atof(argv[4]) * 1000;
         Input i0, i1;
         Command c0, c1;
         while (!c.over() && c.t < 900) {

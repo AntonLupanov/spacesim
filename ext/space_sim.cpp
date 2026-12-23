@@ -71,6 +71,7 @@ void SpaceSim::combat_start(const Dictionary& c, int seed) {
     num("cold_gas_g", p.coldGasG);
     num("missile_accel_g", p.missileAccelG);
     num("missile_delta_v", p.missileDv);
+    num("missile_spread", p.missileSpread);
     num("missile_closing", p.missileClosing);
     num("seeker_engine", p.seekerEngine);
     num("seeker_idle", p.seekerIdle);

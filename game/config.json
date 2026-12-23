@@ -16,7 +16,7 @@
     "see_engine": 250000, "see_idle": 90000, "see_silent": 15000, "see_radar": 300000, "radar_range": 120000,
     "silent_time": 240, "cool_time": 60, "cold_gas_g": 0.25,
     "missiles": 8, "decoys": 8, "kaz": 4,
-    "missile_accel_g": 25, "missile_delta_v": 3400, "missile_closing": 2200,
+    "missile_accel_g": 25, "missile_delta_v": 2700, "missile_spread": 0.07, "missile_closing": 2200,
     "seeker_engine": 80000, "seeker_idle": 30000, "seeker_silent": 1500,
     "kaz_range": 150, "debris": 0.35
   },

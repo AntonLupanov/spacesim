@@ -110,7 +110,7 @@ void Combat::prepare(int side, Input& in, const Command& c, double dt) {
         m.owner = side;
         m.s = a.ship->s;
         m.s.v += a.ship->q.rotate({0, -1, 0}) * 20;
-        m.dv = par.missileDv;
+        m.dv = par.missileDv * (1 + par.missileSpread * (2 * rnd() - 1));
         m.seen[side] = true;
         missiles.push_back(m);
         say(side, "launch", a.missiles, m.s.r);
@@ -336,8 +336,11 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         if (length(lat) < 20) lat = cross(los, up);
         // Набрали много скорости — уклоняемся в обратную сторону, иначе унесёт от спутника.
         const Vec3 flat = lat - up * dot(lat, up);
-        if (length(flat) > 450) brake = true;
-        if (length(flat) < 150) brake = false;
+        // Сторону не меняем до конца манёвра: разворот на полпути возвращает корабль под ракету.
+        if (threat != th->id) {
+            threat = th->id;
+            brake = length(flat) > 300;
+        }
         lat = normalize(flat) * (brake ? -1.0 : 1.0) + up * (ahead < 2500 ? 0.7 : vv > 150 ? -0.5 : 0.0) + los * 0.4; // вбок и от ракеты: слабее удар обломков
         want = normalize(lat);
         if (tg < 7 && tg > 0.8 && useDecoys && me.decoys > 0 && sinceDecoy > 2.2) {
@@ -345,7 +348,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             sinceDecoy = 0;
         }
         // Короткий рывок сбивает расчёт, потом тишина: ракета летит туда, где нас уже нет, а холодный газ уводит ещё дальше.
-        if (useSilent && tg < 13 && me.heat < 0.85 && !me.overheated) {
+        if (useSilent && tg < hideAt && me.heat < 0.85 && !me.overheated) {
             hide = true;
             slide = want;
             want = {};
@@ -369,7 +372,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         } else if (clear > 9000 && vv > -30) {
             mood = "снижение";
             want = normalize(-up - vs * 0.002);
-        } else if (dist > 25000 && dot(vs, dir) < 180 && lost < 120) {
+        } else if (dist > standoff && dot(vs, dir) < 180 && lost < 120) {
             mood = "сближение";
             const Vec3 flat = dir - up * dot(dir, up);
             want = normalize(flat + up * alt);
