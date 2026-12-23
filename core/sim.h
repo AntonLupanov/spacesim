@@ -14,7 +14,7 @@ struct ShipParams {
     double contactHeight = 4;                  // от центра до опор, м
     double landMaxV = 6, landMaxH = 3;         // м/с
 };
-enum class Hold { None, Prograde, Retrograde, Up };
+enum class Hold { None, Prograde, Retrograde, Up, Face };
 struct Input {
     Vec3 stick;          // тангаж (+ нос вверх), рыскание (+ влево), крен (+ влево), [-1..1]
     Vec3 rcs;            // вправо, вверх, назад — в осях корабля, [-1..1]
@@ -22,15 +22,16 @@ struct Input {
     bool damp = true;    // гасить вращение
     Hold hold = Hold::None;
     bool surfaceFrame = true; // относительно чего считать прогрейд
+    Vec3 face;                // для Hold::Face: куда смотреть, инерциальные оси
 };
 enum class Status { Flying, Landed, Crashed };
 
 class Sim {
 public:
-    Sim();
+    explicit Sim(std::shared_ptr<Terrain> shared = nullptr); // рельеф у всех кораблей общий
     ShipParams ship;
     std::vector<Body> bodies;
-    std::unique_ptr<Terrain> terrain; // рельеф есть только у Энцелада
+    std::shared_ptr<Terrain> terrain; // рельеф есть только у Энцелада
 
     double t = 0;
     int body = ENCELADUS;

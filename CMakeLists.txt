@@ -22,6 +22,8 @@ enable_testing()
 add_executable(simtests tests/test_main.cpp)
 target_link_libraries(simtests PRIVATE simcore)
 add_test(NAME core COMMAND simtests)
+add_executable(duels tests/duels.cpp)
+target_link_libraries(duels PRIVATE simcore)
 
 if(SPACESIM_EXT)
   include(FetchContent)

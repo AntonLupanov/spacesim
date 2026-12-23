@@ -35,6 +35,15 @@ var last_status := 0
 var shots_dir := ""
 var sun_dir := Vector3.UP
 var terrain_ms := 0.0
+var fight := false # режим боя; иначе свободный полёт
+var fview: Node3D
+var fs := {} # состояние боя, каким его видит игрок
+var silent := false
+var radar := false
+var launch := false
+var decoy := false
+var duel_seed := 0
+var shake := 0.0
 
 func _dir() -> String:
 	return "res://" if OS.has_feature("editor") else OS.get_executable_path().get_base_dir() + "/"
@@ -45,8 +54,7 @@ func _log(s: String) -> void:
 		logf.store_line("%8.1f  %s" % [Time.get_ticks_msec() / 1000.0, s])
 		logf.flush()
 
-func _ready() -> void:
-	logf = FileAccess.open(_dir() + "spacesim.log", FileAccess.WRITE)
+func _load_cfg() -> void:
 	for p in [_dir() + "config.json", "res://config.json"]:
 		var t := FileAccess.get_file_as_string(p)
 		var v = JSON.parse_string(t) if t != "" else null
@@ -54,6 +62,10 @@ func _ready() -> void:
 			cfg = v
 			_log("настройки: " + p)
 			break
+
+func _ready() -> void:
+	logf = FileAccess.open(_dir() + "spacesim.log", FileAccess.WRITE)
+	_load_cfg()
 	_log("видеокарта: %s, %s" % [RenderingServer.get_video_adapter_name(), OS.get_processor_name()])
 	var view: Dictionary = cfg.get("view", {})
 	if not view.get("vsync", true):
@@ -111,6 +123,9 @@ func _ready() -> void:
 	ship = Node3D.new()
 	ship.set_script(load("res://ship_model.gd"))
 	rig.add_child(ship)
+	fview = Node3D.new()
+	fview.set_script(load("res://combat_view.gd"))
+	rig.add_child(fview)
 	cam = Camera3D.new()
 	cam.near = 0.2
 	cam.far = 3.0e6
@@ -126,6 +141,11 @@ func _ready() -> void:
 	layer.add_child(hud)
 	hud.cam = cam
 	_make_far()
+	duel_seed = int(Time.get_unix_time_from_system()) % 100000
+	fight = cfg.get("start", {}).get("mode", "combat") == "combat"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--"): # проверки идут по ущелью без противника
+			fight = false
 	_restart()
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shots="):
@@ -200,6 +220,8 @@ func _far_body(n: String) -> void:
 		m.add_child(r)
 
 func _restart() -> void:
+	_load_cfg() # числа в config.json можно менять, не закрывая игру
+	sim.configure(cfg.get("ship", {}))
 	var st: Dictionary = cfg.get("start", {})
 	sim.reset_canyon(-float(st.get("distance_to_canyon", 40000)), st.get("altitude", 8000))
 	sim.set_bot(false)
@@ -209,7 +231,20 @@ func _restart() -> void:
 	damp = true
 	surface = true
 	loading = 8.0
-	_log("старт")
+	silent = false
+	radar = false
+	launch = false
+	decoy = false
+	fs = {}
+	fview.clear()
+	hud.feed.clear()
+	if fight:
+		duel_seed += 1
+		sim.combat_start(cfg.get("combat", {}), duel_seed)
+	else:
+		sim.combat_stop()
+	hud.fight = {}
+	_log("старт: " + ("бой %d" % duel_seed if fight else "полёт"))
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion and e.button_mask & MOUSE_BUTTON_MASK_RIGHT:
@@ -229,6 +264,22 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_1: hold = 1
 			KEY_2: hold = 2
 			KEY_3: hold = 3
+			KEY_4: hold = 4 if fight else 0
+			KEY_SPACE: _launch()
+			KEY_F:
+				if fight:
+					if fs.get("decoys_left", 0) > 0:
+						decoy = true
+					else:
+						hud.say("Ловушек нет", hud.AMBER)
+			KEY_G: _silent(not silent)
+			KEY_Y:
+				if fight:
+					radar = not radar
+					if radar: silent = false
+			KEY_M:
+				fight = not fight
+				_restart()
 			KEY_V: surface = not surface
 			KEY_PERIOD: warp_i = mini(warp_i + 1, WARPS.size() - 1)
 			KEY_COMMA: warp_i = maxi(warp_i - 1, 0)
@@ -245,6 +296,29 @@ func _unhandled_input(e: InputEvent) -> void:
 				var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
 			KEY_ESCAPE: get_tree().quit()
+
+func _launch() -> void:
+	if not fight or fs.is_empty():
+		return
+	if fs["missiles_left"] <= 0:
+		hud.say("Ракет нет", hud.AMBER)
+	elif fs["reload"] > 0:
+		hud.say("Пусковая готовится: %.0f с" % ceilf(fs["reload"]), hud.AMBER)
+	elif fs["damage"][3] >= 0.8:
+		hud.say("Пусковая разбита", hud.RED)
+	else:
+		launch = true
+
+func _silent(on: bool) -> void:
+	if not fight:
+		return
+	if on and fs.get("overheated", false):
+		hud.say("Перегрев: тихий режим недоступен, пока тепло не упадёт до 30 %", hud.AMBER)
+		return
+	silent = on
+	if on: # тишина и тяга несовместимы
+		throttle = 0
+		radar = false
 
 func _axis(neg: int, pos: int) -> float:
 	return float(Input.is_physical_key_pressed(pos)) - float(Input.is_physical_key_pressed(neg))
@@ -268,12 +342,18 @@ func _process(dt: float) -> void:
 	var rcs := Vector3(_axis(KEY_J, KEY_L) + _joy(JOY_AXIS_RIGHT_X),
 		_axis(KEY_K, KEY_I) - _joy(JOY_AXIS_RIGHT_Y),
 		_axis(KEY_H, KEY_N) + _btn(JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN)).clampf(-1, 1)
+	if throttle > 0: # дал тягу — вышел из тихого режима
+		silent = false
 	sim.set_controls(stick, rcs, throttle, damp, hold, surface)
 	loading -= dt
 	if loading > 0:
 		if loading < 7.5 and sim.pending() == 0:
 			loading = 0
 		dt = 0.0
+	if fight and dt > 0:
+		sim.combat_command(launch, decoy, silent, radar)
+		launch = false
+		decoy = false
 	var real: float = sim.advance(dt, WARPS[warp_i])
 	while warp_i > 0 and WARPS[warp_i] > real:
 		warp_i -= 1
@@ -293,7 +373,9 @@ func _process(dt: float) -> void:
 func _view(dt: float, force_path: bool) -> void:
 	var b := sim.ship_basis()
 	ship.basis = b
-	ship.set_thrust(0.0 if sim.get_bot() else throttle)
+	if sim.in_combat():
+		_fight_view(dt)
+	ship.set_thrust(fs["throttle"] if not fs.is_empty() else 0.0 if sim.get_bot() else throttle)
 	ship.visible = chase
 	var d: Dictionary = sim.telemetry()
 	if chase:
@@ -309,6 +391,9 @@ func _view(dt: float, force_path: bool) -> void:
 	else:
 		cam.position = b * Vector3(0, 1.9, -6.2)
 		cam.basis = b * Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
+	if shake > 0.01:
+		cam.basis *= Basis.from_euler(Vector3(randf() - 0.5, randf() - 0.5, randf() - 0.5) * shake * 0.05)
+		shake *= exp(-3.0 * dt)
 	var us := Time.get_ticks_usec()
 	sim.update_terrain(cam.position, dt)
 	rig.position = sim.ship_offset()
@@ -337,6 +422,41 @@ func _view(dt: float, force_path: bool) -> void:
 		hud.impact = sim.get_impact_time()
 	_hud(d, b)
 
+const SYS := ["сканер", "двигатель", "радиаторы", "пусковая"]
+
+func _fight_view(dt: float) -> void:
+	fs = sim.combat_state()
+	if fs["overheated"]:
+		silent = false
+	for e in fs["events"]:
+		_event(e)
+	fview.update(fs, dt)
+	hud.fight = fs
+
+func _event(e: Dictionary) -> void:
+	var me: bool = e["side"] == 0
+	var v: float = e["value"]
+	var pos: Vector3 = e["pos"]
+	_log("бой: %s %s %.0f" % ["игрок" if me else "противник", e["kind"], v])
+	match e["kind"]:
+		"contact": if me: hud.say("Противник обнаружен: %s" % _len(v), hud.GREEN)
+		"lost": if me: hud.say("Противник потерян", hud.AMBER)
+		"launch": hud.say("Ракета пошла, осталось %d" % v if me else "Противник пустил ракету", hud.GREEN if me else hud.RED)
+		"decoy": hud.say("Ловушка, осталось %d" % v if me else "Противник выпустил ловушку", hud.GREEN if me else hud.AMBER)
+		"decoyed":
+			hud.say("Наша ракета ушла на ловушку" if me else "Ракета противника ушла на ловушку", hud.AMBER if me else hud.GREEN)
+			fview.flash(pos, 150, 0.8, Color(1, 0.7, 0.4))
+		"miss": hud.say("Наша ракета промахнулась" if me else "Ракета противника промахнулась", hud.AMBER if me else hud.GREEN)
+		"ground": if me: hud.say("Наша ракета ударилась о рельеф", hud.AMBER)
+		"overheat": if me: hud.say("Перегрев! Тихий режим закончился", hud.RED)
+		"debris":
+			hud.say("КАЗ сбил ракету, корабль задели обломки" if me else "Попадание: противника задели обломки", hud.RED if me else hud.GREEN)
+			fview.flash(pos, 220, 1.2, Color(1, 0.8, 0.55))
+			if me: shake = 1.0
+		"direct", "destroyed", "crash":
+			fview.flash(pos, 900, 3.5, Color(1, 0.85, 0.65))
+			if me: shake = 2.0
+
 func _len(m: float) -> String:
 	return "%.1f км" % (m / 1000.0) if absf(m) >= 10000 else "%.0f м" % m
 
@@ -359,7 +479,7 @@ func _hud(d: Dictionary, b: Basis) -> void:
 	var r := PackedStringArray()
 	r.append("%s, время x%.0f" % [d["body"], WARPS[warp_i]])
 	r.append("Гашение вращения: %s" % ("вкл" if damp else "ВЫКЛ"))
-	r.append("Управление: бот" if sim.get_bot() else "Нос: %s" % ["ручной", "по скорости", "против скорости", "вверх"][hold])
+	r.append("Управление: бот" if sim.get_bot() else "Нос: %s" % ["ручной", "по скорости", "против скорости", "вверх", "на противника"][hold])
 	if d.has("canyon_s"):
 		var s: float = d["canyon_s"]
 		r.append("До ущелья %s" % _len(-s) if s < 0 else "Ущелье: пройдено %s из 70 км" % _len(s))
@@ -369,6 +489,9 @@ func _hud(d: Dictionary, b: Basis) -> void:
 	hud.message = "" if st == 0 else ("Посадка. Маневровые вверх (I) — взлёт" if st == 1 else "Корабль разбит: %.0f м/с. R — заново" % d["impact_speed"])
 	if sim.get_bot() and st == 0:
 		hud.message = "" if shots_dir != "" else "Ведёт бот (B — взять управление)"
+	var w: int = fs.get("winner", -1)
+	if w >= 0 and st == 0:
+		hud.message = ["Победа! R — новый бой", "Корабль потерян. R — новый бой", "Разошлись: бой окончен. R — новый бой"][w]
 	if st != last_status:
 		last_status = st
 		_log("статус %d, удар %.1f м/с, ущелье %.0f м" % [st, d["impact_speed"], d.get("canyon_s", 0.0)])
@@ -410,7 +533,61 @@ func _shots() -> void:
 		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [shots_dir, p[2]])
 		_log("%s: рельеф готов за %d мс (%d кадров), участков %d, треугольников %d" % [p[2], Time.get_ticks_msec() - t0, n, sim.drawn(),
 			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
+	if only == "" or only.contains("b"):
+		await _fight_shots()
 	get_tree().quit()
+
+# Бой бота с ботом; снимаем первые кадры, где случилось нужное.
+func _fight_shots() -> void:
+	fight = true
+	duel_seed = 6
+	_restart()
+	sim.set_bot(true)
+	yaw = 0.0
+	var need := {"b1_start": 0, "b2_silent": 0, "b3_threat": 0, "b4_decoys": 0, "b5_hit": 0, "b6_end": 0}
+	var t := 0.0
+	while t < 900 and not need.is_empty():
+		sim.advance(0.1, 1)
+		t += 0.1
+		_fight_view(0.1)
+		var got := ""
+		var near := 1e9
+		for m in fs["missiles"]:
+			if not m["mine"] and m["tgo"] > 0: near = minf(near, m["tgo"])
+		if t < 0.2: got = "b1_start"
+		elif fs["winner"] >= 0: got = "b6_end"
+		elif shake > 0.9: got = "b5_hit"
+		elif fs["silent"] and not fs["foe_live"] and fs["foe_age"] > 8: got = "b2_silent"
+		elif near < 12 and fs["decoys"].size() > 0: got = "b4_decoys"
+		elif near < 16: got = "b3_threat"
+		shake = 0.0
+		if not need.has(got):
+			continue
+		need.erase(got)
+		chase = got in ["b4_decoys", "b5_hit"]
+		hold = 0
+		# камера смотрит в сторону события
+		var to: Vector3 = fs["foe_pos"]
+		for m in fs["missiles"]:
+			if not m["mine"] and got != "b2_silent": to = m["pos"]
+		for i in 400:
+			_shot_view(to)
+			if sim.pending() == 0 and i > 6: break
+			OS.delay_msec(4)
+		await get_tree().process_frame
+		_shot_view(to)
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [shots_dir, got])
+		_log("%s: %.0f с боя" % [got, t])
+
+func _shot_view(to: Vector3) -> void:
+	_view(0.0, true)
+	var up: Vector3 = sim.telemetry()["up"]
+	var d := to.normalized()
+	cam.position = -d * 60 + up * 14 if chase else Vector3.ZERO
+	ship.visible = chase
+	cam.basis = Basis.looking_at(d, up)
+	hud.queue_redraw()
 
 # Кадры подряд через полметра полёта по ущелью: по разнице соседних видно скачки рельефа и дрожание теней.
 func _motion(dir: String) -> void:

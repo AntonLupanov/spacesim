@@ -1,4 +1,5 @@
 #include "../core/bot.h"
+#include "../core/combat.h"
 #include "../core/lod.h"
 #include <chrono>
 #include <cstdio>
@@ -235,6 +236,48 @@ static void testHold() {
     CHECK(dot(m.forward(), normalize(m.s.v)) < -0.999, "разворот против скорости: %g", dot(m.forward(), normalize(m.s.v)));
 }
 
+static void testCombat() {
+    Sim a;
+    Combat c(a, {});
+    const Body& e = a.cur();
+    const Terrain& T = *a.terrain;
+    auto P = [&](double s, double side, double alt) { return e.toInertial(T.canyonDir(s, side) * (e.radius + alt), a.t); };
+    CHECK(c.lineOfSight(P(30000, 0, 9000), P(40000, 0, 9000)), "в открытом небе видно");
+    CHECK(!c.lineOfSight(P(30000, 0, -1300), P(30000, 9000, 3000)), "стена ущелья закрывает");
+    CHECK(!c.lineOfSight(P(30000, 0, 5000), P(230000, 0, 5000)), "горизонт закрывает");
+    // Тихий режим: тебя видно только вблизи, но тепло копится; тяга сразу выдаёт.
+    Input i0, i1;
+    Command quiet, none;
+    quiet.silent = true;
+    c.step(1 / 60.0, i0, quiet, i1, none);
+    CHECK(c.f[0].silent && c.f[0].signature == c.par.seeSilent, "тихий режим");
+    i0.throttle = 1;
+    c.step(1 / 60.0, i0, quiet, i1, none);
+    CHECK(!c.f[0].silent && c.f[0].signature == c.par.seeEngine, "тяга выдаёт");
+    i0.throttle = 0;
+    for (int i = 0; i < 60 * 250 && !c.f[0].overheated; ++i) c.step(1 / 60.0, i0, quiet, i1, none);
+    CHECK(c.f[0].overheated && !c.f[0].silent, "перегрев заканчивает тихий режим");
+    // Фишка должна работать: пилот, который не умеет прятаться, проигрывает чаще.
+    int with = 0, without = 0;
+    for (int k = 0; k < 30; ++k) {
+        Sim s(a.terrain);
+        s.startCanyonApproach(-40000 + 1500 * (k % 9), 5000 + 400 * (k % 7));
+        Combat d(s, {}, uint32_t(k + 1));
+        Pilot p0(0), p1(1);
+        p0.useSilent = false;
+        Command c0, c1;
+        while (!d.over() && d.t < 900) {
+            p0.control(d, 1 / 60.0, i0, c0);
+            p1.control(d, 1 / 60.0, i1, c1);
+            d.step(1 / 60.0, i0, c0, i1, c1);
+        }
+        without += d.winner == 0;
+        with += d.winner == 1;
+    }
+    std::printf("дуэли: с тихим режимом %d побед, без него %d\n", with, without);
+    CHECK(with > without, "тихий режим не помогает: %d против %d", with, without);
+}
+
 int main() {
     testOrbits();
     testRocket();
@@ -245,6 +288,7 @@ int main() {
     testLanding();
     testHold();
     testBot();
+    testCombat();
     std::puts(fails ? "ЕСТЬ ОШИБКИ" : "все тесты прошли");
     return fails != 0;
 }

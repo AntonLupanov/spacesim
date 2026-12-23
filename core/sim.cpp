@@ -1,8 +1,8 @@
 #include "sim.h"
 
 namespace sim {
-Sim::Sim() : bodies(makeSaturnSystem()) {
-    terrain = std::make_unique<Terrain>(bodies[ENCELADUS].radius);
+Sim::Sim(std::shared_ptr<Terrain> shared) : bodies(makeSaturnSystem()) {
+    terrain = shared ? shared : std::make_shared<Terrain>(bodies[ENCELADUS].radius);
     startCanyonApproach();
 }
 
@@ -48,7 +48,7 @@ void Sim::rotateShip(double dt, const Input& in) {
     bool control = in.damp || length(in.stick) > 1e-6;
     if (in.hold != Hold::None && length(in.stick) < 1e-6) {
         Vec3 v = in.surfaceFrame ? surfVel() : s.v;
-        Vec3 want = in.hold == Hold::Up ? normalize(s.r) : normalize(v) * (in.hold == Hold::Retrograde ? -1.0 : 1.0);
+        Vec3 want = in.hold == Hold::Face ? normalize(in.face) : in.hold == Hold::Up ? normalize(s.r) : normalize(v) * (in.hold == Hold::Retrograde ? -1.0 : 1.0);
         if (length(want) > 0.5) {
             Vec3 local = q.conj().rotate(want); // куда нужно смотреть в осях корабля
             Vec3 axis = cross({0, 0, -1}, local);

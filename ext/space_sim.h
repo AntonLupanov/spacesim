@@ -1,5 +1,6 @@
 #pragma once
 #include "../core/bot.h"
+#include "../core/combat.h"
 #include "../core/lod.h"
 #include <condition_variable>
 #include <deque>
@@ -29,6 +30,14 @@ public:
     void set_bot(bool on) { bot_on = on; }
     bool get_bot() const { return bot_on; }
     void reset_canyon(double s_along, double altitude);
+
+    // Бой. Команды копятся до ближайшего шага.
+    void combat_start(const godot::Dictionary& cfg, int seed);
+    void combat_stop() { fight.reset(); }
+    bool in_combat() const { return fight != nullptr; }
+    void combat_command(bool launch, bool decoy, bool silent, bool radar);
+    godot::Dictionary combat_state(); // только то, что видит игрок; события отдаются один раз
+    double max_warp() const { return fight ? fight->maxWarp() : 1e9; }
 
     godot::Dictionary telemetry() const;
     godot::Basis ship_basis() const;
@@ -67,6 +76,9 @@ private:
     sim::Input input;
     sim::CanyonBot bot;
     bool bot_on = false;
+    std::unique_ptr<sim::Combat> fight;
+    sim::Pilot foe_pilot{1}, my_pilot{0};
+    sim::Command order;
     double impact_time = -1;
 
     godot::Ref<godot::ShaderMaterial> material;

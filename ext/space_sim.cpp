@@ -57,8 +57,138 @@ void SpaceSim::set_controls(const Vector3& stick, const Vector3& rcs, double thr
     input.surfaceFrame = surf;
 }
 
+void SpaceSim::combat_start(const Dictionary& c, int seed) {
+    sim::CombatParams p;
+    auto num = [&](const char* k, double& v) { if (c.has(k)) v = double(c[k]); };
+    auto cnt = [&](const char* k, int& v) { if (c.has(k)) v = int(c[k]); };
+    num("see_engine", p.seeEngine);
+    num("see_idle", p.seeIdle);
+    num("see_silent", p.seeSilent);
+    num("see_radar", p.seeRadar);
+    num("radar_range", p.radarRange);
+    num("silent_time", p.silentTime);
+    num("cool_time", p.coolTime);
+    num("cold_gas_g", p.coldGasG);
+    num("missile_accel_g", p.missileAccelG);
+    num("missile_delta_v", p.missileDv);
+    num("missile_closing", p.missileClosing);
+    num("seeker_engine", p.seekerEngine);
+    num("seeker_idle", p.seekerIdle);
+    num("seeker_silent", p.seekerSilent);
+    num("kaz_range", p.kazRange);
+    num("debris", p.debris);
+    cnt("missiles", p.missiles);
+    cnt("decoys", p.decoys);
+    cnt("kaz", p.kaz);
+    fight = std::make_unique<sim::Combat>(world, p, uint32_t(seed));
+    foe_pilot = sim::Pilot(1);
+    my_pilot = sim::Pilot(0);
+    num("enemy_reaction", foe_pilot.reaction);
+    num("enemy_launch_every", foe_pilot.launchEvery);
+    order = {};
+}
+void SpaceSim::combat_command(bool launch, bool decoy, bool silent, bool radar) {
+    order.launch |= launch;
+    order.decoy |= decoy;
+    order.silent = silent;
+    order.radar = radar;
+}
+Dictionary SpaceSim::combat_state() {
+    Dictionary d;
+    if (!fight) return d;
+    const sim::Combat& c = *fight;
+    const auto& b = world.cur();
+    auto at = [&](const Vec3& r) { return gv(b.toFixed(r - world.s.r, world.t)); }; // относительно корабля, как всё в сцене
+    const sim::Fighter &me = c.f[0], &foe = c.f[1];
+    d["time"] = c.t;
+    d["winner"] = c.winner;
+    d["heat"] = me.heat;
+    d["throttle"] = me.throttle;
+    d["silent"] = me.silent;
+    d["overheated"] = me.overheated;
+    d["radar"] = me.radar;
+    d["hull"] = me.hull;
+    d["signature"] = me.signature;
+    d["missiles_left"] = me.missiles;
+    d["decoys_left"] = me.decoys;
+    d["kaz"] = me.kaz;
+    d["reload"] = me.reload;
+    PackedFloat32Array dmg;
+    for (double x : me.damage) dmg.push_back(float(x));
+    d["damage"] = dmg;
+    const sim::Track& k = me.track;
+    const sim::State p = c.predicted(0);
+    const Vec3 to = p.r - world.s.r;
+    d["foe_pos"] = at(p.r);
+    d["foe_live"] = k.live;
+    d["foe_age"] = c.t - k.seen;
+    d["foe_error"] = k.error;
+    d["foe_burning"] = k.burning;
+    d["foe_closing"] = -sim::dot(p.v - world.s.v, sim::normalize(to));
+    PackedVector3Array path;
+    for (int i = 0; i <= 24; ++i) path.push_back(gv(b.toFixed(sim::propagate(b.mu, p, i * 4.0).r, world.t + i * 4.0) - b.toFixed(world.s.r, world.t)));
+    d["foe_path"] = path;
+    // Настоящее место корабля: рисуем его, только пока цель видна или совсем рядом.
+    const double dist = sim::length(c.enemy.s.r - world.s.r);
+    d["foe_visible"] = foe.alive && c.enemy.body == world.body && (k.live || dist < 15000);
+    d["foe_true"] = at(c.enemy.s.r);
+    auto ax = [&](Vec3 a) { return gv(b.toFixed(c.enemy.q.rotate(a), world.t)); };
+    Basis fb;
+    fb.set_column(0, ax({1, 0, 0}));
+    fb.set_column(1, ax({0, 1, 0}));
+    fb.set_column(2, ax({0, 0, 1}));
+    d["foe_basis"] = fb.orthonormalized();
+    d["foe_throttle"] = k.live ? foe.throttle : 0.0;
+    Array ms;
+    for (const auto& m : c.missiles) {
+        if (!m.seen[0]) continue;
+        Dictionary x;
+        x["pos"] = at(m.s.r);
+        x["mine"] = m.owner == 0;
+        x["burning"] = m.burning;
+        const Vec3 r = (m.owner == 0 ? p.r : world.s.r) - m.s.r, v = (m.owner == 0 ? p.v : world.s.v) - m.s.v;
+        const double cl = -sim::dot(v, sim::normalize(r));
+        x["tgo"] = cl > 50 ? sim::length(r) / cl : -1.0;
+        ms.push_back(x);
+    }
+    d["missiles"] = ms;
+    Array ds;
+    for (const auto& x : c.decoys) ds.push_back(at(x.s.r));
+    d["decoys"] = ds;
+    Array ev;
+    for (const auto& e : fight->events) {
+        // Чужие дела игрок узнаёт, только если видит противника.
+        if (e.side == 1 && !(k.live || e.kind == "debris" || e.kind == "direct" || e.kind == "destroyed" || e.kind == "crash" || e.kind == "decoyed" || e.kind == "miss")) continue;
+        Dictionary x;
+        x["side"] = e.side;
+        x["kind"] = String::utf8(e.kind.c_str());
+        x["value"] = e.value;
+        x["pos"] = at(e.pos);
+        ev.push_back(x);
+    }
+    fight->events.clear();
+    d["events"] = ev;
+    return d;
+}
+
 double SpaceSim::advance(double dt, double warp) {
     double left = 0;
+    if (fight) {
+        warp = std::min({warp, fight->maxWarp(), world.maxWarp(input), 10.0});
+        left = dt * warp;
+        while (left > 1e-9) {
+            const double h = std::min(left, 1.0 / 60);
+            sim::Input mine = input, theirs;
+            sim::Command cm = order, ct;
+            if (bot_on) my_pilot.control(*fight, h, mine, cm);
+            else if (input.hold == sim::Hold::Face) mine.face = fight->predicted(0).r - world.s.r;
+            foe_pilot.control(*fight, h, theirs, ct);
+            fight->step(h, mine, cm, theirs, ct);
+            order.launch = order.decoy = false;
+            left -= h;
+        }
+        return warp;
+    }
     if (bot_on) {
         warp = std::min(warp, 50.0);
         left = dt * warp;
@@ -460,6 +590,12 @@ void SpaceSim::_bind_methods() {
     ClassDB::bind_method(D_METHOD("cached"), &SpaceSim::cached);
     ClassDB::bind_method(D_METHOD("pending"), &SpaceSim::pending);
     ClassDB::bind_method(D_METHOD("ship_offset"), &SpaceSim::ship_offset);
+    ClassDB::bind_method(D_METHOD("combat_start", "config", "seed"), &SpaceSim::combat_start);
+    ClassDB::bind_method(D_METHOD("combat_stop"), &SpaceSim::combat_stop);
+    ClassDB::bind_method(D_METHOD("in_combat"), &SpaceSim::in_combat);
+    ClassDB::bind_method(D_METHOD("combat_command", "launch", "decoy", "silent", "radar"), &SpaceSim::combat_command);
+    ClassDB::bind_method(D_METHOD("combat_state"), &SpaceSim::combat_state);
+    ClassDB::bind_method(D_METHOD("max_warp"), &SpaceSim::max_warp);
     ClassDB::bind_method(D_METHOD("drawn"), &SpaceSim::drawn);
     ClassDB::bind_method(D_METHOD("late"), &SpaceSim::late);
 }
