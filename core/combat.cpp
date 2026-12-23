@@ -14,6 +14,8 @@ Combat::Combat(Sim& player, const CombatParams& p, uint32_t seed) : par(p), enem
         f[i].missiles = i && p.foeMissiles >= 0 ? p.foeMissiles : p.missiles;
         f[i].decoys = i && p.foeDecoys >= 0 ? p.foeDecoys : p.decoys;
         f[i].kaz = p.kaz;
+        f[i].coldGas = p.coldGasDv;
+        f[i].slugs = p.slugs;
         f[i].signature = p.seeIdle;
     }
     // Стороны примерно знают, где искать друг друга.
@@ -54,8 +56,22 @@ State Combat::predicted(int side) const {
     return propagate(enemy.bodies[ENCELADUS].mu, k.s, t - k.seen);
 }
 
+Vec3 Combat::aim(int side) const {
+    const State e = predicted(side), &m = f[side].ship->s;
+    const Vec3 r = e.r - m.r, v = e.v - m.v; // притяжение на обоих почти одинаково, поэтому счёт относительный
+    double tof = length(r) / par.slugSpeed;
+    for (int i = 0; i < 4; ++i) tof = length(r + v * tof) / par.slugSpeed;
+    return normalize(r + v * tof);
+}
+
+bool Combat::underFire(int side) const {
+    for (auto& g : slugs) if (g.owner != side && lineOfSight(g.s.r, f[side].ship->s.r)) return true;
+    return false;
+}
+
 double Combat::maxWarp() const {
     if (over()) return 100000;
+    if (!slugs.empty()) return 1;
     for (auto& m : missiles) if (m.seen[0]) return 1;
     return f[0].track.live ? 2 : 4;
 }
@@ -63,6 +79,8 @@ double Combat::maxWarp() const {
 void Combat::prepare(int side, Input& in, const Command& c, double dt) {
     Fighter& a = f[side];
     a.reload = std::max(0.0, a.reload - dt);
+    a.gunReload = std::max(0.0, a.gunReload - dt);
+    a.flash = std::max(0.0, a.flash - dt);
     a.radar = c.radar && a.alive;
     if (a.overheated && a.heat < 0.3) a.overheated = false;
     // Тяга и радар несовместимы с тишиной: просьба о тяге сама выводит из тихого режима.
@@ -75,7 +93,8 @@ void Combat::prepare(int side, Input& in, const Command& c, double dt) {
             a.silent = false;
             say(side, "overheat", 0, a.ship->s.r);
         }
-        in.rcs = in.rcs * std::min(1.0, par.coldGasG / a.ship->ship.rcsAccelG);
+        in.rcs = a.coldGas > 0 ? in.rcs * std::min(1.0, par.coldGasG / a.ship->ship.rcsAccelG) : Vec3{};
+        a.coldGas -= length(in.rcs) * a.ship->ship.rcsAccelG * G0 * dt;
     } else {
         a.heat = std::max(0.0, a.heat - dt / par.coolTime * (1 - 0.7 * a.damage[SYS_RADIATOR]));
     }
@@ -85,10 +104,13 @@ void Combat::prepare(int side, Input& in, const Command& c, double dt) {
     if (length(in.rcs) > 0.05 && !a.silent) see = std::max(see, par.seeIdle * 1.2);
     if (a.throttle > 0) see = std::max(see, par.seeEngine * (0.5 + 0.5 * a.throttle));
     if (a.radar) see = std::max(see, par.seeRadar);
+    if (a.flash > 0) see = std::max(see, par.seeEngine); // вспышку выстрела видно издалека
     a.signature = see;
 
-    if (c.decoy && a.decoys > 0 && a.alive) {
+    a.decoyWait = std::max(0.0, a.decoyWait - dt);
+    if (c.decoy && a.decoys > 0 && a.alive && a.decoyWait <= 0) {
         --a.decoys;
+        a.decoyWait = par.decoyReload;
         Decoy d;
         d.id = nextId++;
         d.owner = side;
@@ -99,17 +121,36 @@ void Combat::prepare(int side, Input& in, const Command& c, double dt) {
         decoys.push_back(d);
         say(side, "decoy", a.decoys, d.s.r);
         const double chance = a.throttle > 0.05 ? par.decoyThrust : par.decoyCoast; // ловушка не ускоряется: цель с тягой от неё отличить легко
-        int seen = 0, fooled = 0;
+        // Одна ловушка — одна ракета, ближайшая. Поэтому залп прорывает защиту.
+        Missile* near = nullptr;
         for (Missile& m : missiles)
-            if (m.owner != side && m.decoy < 0 && length(m.s.r - d.s.r) < par.seekerEngine) {
-                ++seen;
-                if (rnd() < chance) {
-                    m.decoy = d.id;
-                    m.lure = d.s;
-                    ++fooled;
-                }
+            if (m.owner != side && m.decoy < 0 && length(m.s.r - d.s.r) < par.seekerEngine &&
+                (!near || length(m.s.r - d.s.r) < length(near->s.r - d.s.r))) near = &m;
+        if (near) {
+            const bool fooled = rnd() < chance;
+            if (fooled) {
+                near->decoy = d.id;
+                near->lure = d.s;
             }
-        if (seen) say(side, fooled ? "fooled" : "resisted", a.throttle > 0.05, d.s.r);
+            say(side, fooled ? "fooled" : "resisted", a.throttle > 0.05, d.s.r);
+        }
+    }
+    if (c.fire && a.slugs > 0 && a.gunReload <= 0 && a.alive && a.track.known && a.damage[SYS_LAUNCHER] < 0.8) {
+        const Vec3 at = aim(side);
+        if (dot(at, a.ship->forward()) > std::cos(par.gunCone) && length(predicted(side).r - a.ship->s.r) < par.slugRange) {
+            --a.slugs;
+            a.gunReload = par.slugReload;
+            a.flash = par.slugFlash;
+            a.heat = std::min(1.0, a.heat + par.slugHeat);
+            const Vec3 x = normalize(cross(at, a.ship->s.r)), y = cross(at, x);
+            const double q = par.slugScatter * std::sqrt(rnd()), w = 6.2831853 * rnd();
+            Slug g;
+            g.owner = side;
+            g.s = a.ship->s;
+            g.s.v += normalize(at + (x * std::cos(w) + y * std::sin(w)) * q) * par.slugSpeed;
+            slugs.push_back(g);
+            say(side, "gun", a.slugs, g.s.r);
+        }
     }
     if (c.launch && a.missiles > 0 && a.reload <= 0 && a.alive && a.damage[SYS_LAUNCHER] < 0.8 && a.track.known) {
         --a.missiles;
@@ -257,6 +298,34 @@ void Combat::moveMissiles(double dt) {
     missiles.erase(std::remove_if(missiles.begin(), missiles.end(), [](const Missile& m) { return m.id == 0; }), missiles.end());
 }
 
+void Combat::moveSlugs(double dt) {
+    const Body& e = enemy.bodies[ENCELADUS];
+    for (Slug& g : slugs) {
+        const double rr = length(g.s.r);
+        const Vec3 before = g.s.r;
+        g.s.v += g.s.r * (-e.mu / (rr * rr * rr) * dt);
+        g.s.r += g.s.v * dt;
+        g.age += dt;
+        Fighter& b = f[1 - g.owner];
+        const Vec3 p0 = before - (b.ship->s.r - b.ship->s.v * dt), dp = g.s.r - b.ship->s.r - p0;
+        const double k = clampd(-dot(p0, dp) / std::max(1e-9, dot(dp, dp)), 0, 1);
+        const double alt = length(g.s.r) - e.radius;
+        if (b.alive && length(p0 + dp * k) < par.slugHit) {
+            b.hull -= par.slugDamage * (0.8 + 0.4 * rnd());
+            double& d = b.damage[int(rnd() * SYS_COUNT) % SYS_COUNT];
+            d = std::min(1.0, d + 0.2 + 0.2 * rnd());
+            say(1 - g.owner, "slug", b.hull, b.ship->s.r);
+            if (b.hull <= 0) {
+                b.alive = false;
+                say(1 - g.owner, "destroyed", 0, b.ship->s.r);
+            }
+            g.age = 1e9;
+        } else if (alt < 2700 && alt < enemy.terrain->height(normalize(e.toFixed(g.s.r, t)), 50)) g.age = 1e9;
+    }
+    const double life = par.slugRange / par.slugSpeed;
+    slugs.erase(std::remove_if(slugs.begin(), slugs.end(), [&](const Slug& g) { return g.age > life; }), slugs.end());
+}
+
 void Combat::step(double dt, Input in0, const Command& c0, Input in1, const Command& c1) {
     if (over()) {
         f[0].ship->step(dt, in0);
@@ -283,13 +352,14 @@ void Combat::step(double dt, Input in0, const Command& c0, Input in1, const Comm
         senseIn += 0.2;
     }
     moveMissiles(dt);
+    moveSlugs(dt);
     for (int i = 0; i < 2; ++i)
         if (f[i].alive && f[i].ship->status == Status::Crashed) {
             f[i].alive = false;
             say(i, "crash", f[i].ship->impactSpeed, f[i].ship->s.r);
         }
     if (!f[0].alive || !f[1].alive) winner = f[0].alive ? 0 : 1;
-    else if (missiles.empty() && f[0].missiles + f[1].missiles == 0) winner = 2; // стрелять больше нечем
+    else if (missiles.empty() && slugs.empty() && f[0].missiles + f[1].missiles + f[0].slugs + f[1].slugs == 0) winner = 2; // стрелять больше нечем
     else if (f[0].ship->body != ENCELADUS || enemy.body != ENCELADUS || length(f[0].ship->s.r - enemy.s.r) > par.escapeRange) winner = 2;
 }
 
@@ -315,6 +385,9 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
     sinceDecoy += dt;
     burnLeft -= dt;
     radarLeft -= dt;
+    gunIn -= dt;
+    jink -= dt;
+    fired = c.underFire(side) ? 6 : fired - dt;
     lost = me.track.live ? 0 : lost + dt;
     const Vec3 up = normalize(s.s.r), vs = s.surfVel();
     const State foe = c.predicted(side);
@@ -358,7 +431,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         }
         lat = normalize(flat) * (brake ? -1.0 : 1.0) + up * (ahead < 2500 ? 0.7 : vv > 150 ? -0.5 : 0.0) + los * 0.4; // вбок и от ракеты: слабее удар обломков
         want = normalize(lat);
-        if (tg < decoyAt && tg > 0.8 && useDecoys && me.decoys > 0 && sinceDecoy > 2.2) {
+        if (tg < decoyAt && tg > 0.8 && useDecoys && me.decoys > 0 && me.decoyWait <= 0 && sinceDecoy > 2.2) {
             cmd.decoy = true;
             sinceDecoy = 0;
         }
@@ -396,6 +469,17 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             if (lost > 45 && radarLeft < -40) radarLeft = 4;
         }
     }
+    // По нам стреляют из рельсотрона: рывки вбок. Последние секунды до ракеты важнее.
+    const bool shotAt = evade && fired > 0 && !low && (!th || length(s.s.r - th->s.r) > 15000);
+    if (shotAt) {
+        if (jink < -1) {
+            jink = 2;
+            jinkDir = normalize(cross(dir, up) * (std::sin(c.t * 7) > 0 ? 1.0 : -1.0) + up * (ahead < 2500 ? 0.7 : 0.2));
+            if (length(vs) > 400 && dot(jinkDir, vs) > 0) jinkDir = jinkDir - normalize(vs) * (2 * dot(jinkDir, normalize(vs)));
+        }
+        want = jink > 0 ? jinkDir : Vec3{};
+        hide = false;
+    }
     cmd.radar = radarLeft > 0;
     cmd.silent = useSilent && length(want) < 0.1 && !cmd.radar && (!th || hide) && me.heat < 0.9;
     if (length(want) > 0.1) {
@@ -408,9 +492,20 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         in.hold = Hold::Face; // нос держим по направлению следующего рывка
         in.face = slide;
         in.rcs = s.q.conj().rotate(slide);
+    } else if (shotAt) {
+        in.hold = Hold::Face; // нос держим поперёк, чтобы следующий рывок начался сразу
+        in.face = jinkDir;
     } else if (me.track.known) {
         in.hold = Hold::Face;
         in.face = dir;
+        // Цель рядом и летит без тяги — самое время для рельсотрона.
+        if (useGun && me.slugs > 0 && dist < gunRange && me.track.live && !me.track.burning && me.heat < 0.8) {
+            in.face = c.aim(side);
+            if (gunIn <= 0 && dot(s.forward(), in.face) > std::cos(c.par.gunCone * 0.6)) {
+                cmd.fire = true;
+                gunIn = gunEvery;
+            }
+        }
     }
 }
 } // namespace sim

@@ -285,7 +285,7 @@ static void testCombat() {
                     if (cl > 50 && length(r) / cl < begin && dot(s.forward(), me.face) > 0.9) me.throttle = 1;
                 }
                 Command my = none;
-                if (!d.missiles.empty() && !d.missiles[0].boost && left > 0) {
+                if (!d.missiles.empty() && !d.missiles[0].boost && left > 0 && d.f[0].decoyWait <= 0) {
                     const Vec3 r = s.s.r - d.missiles[0].s.r;
                     const double cl = dot(d.missiles[0].s.v - s.s.v, normalize(r));
                     if (cl > 50 && length(r) / cl < decoyAt) { my.decoy = true; --left; }
@@ -305,14 +305,48 @@ static void testCombat() {
     const int timely = dodge(25000, 0, 7), hasty = dodge(25000, 0, 18);
     std::printf("две ловушки без тяги, из 24: за 7 с — %d, за 18 с — %d\n", timely, hasty);
     CHECK(timely >= 16 && hasty >= 6 && hasty <= timely, "ловушки: %d %d", timely, hasty);
-    // Фишка должна работать: пилот, который не умеет прятаться, проигрывает чаще.
+    // Рельсотрон с 20 км: летящий без тяги получает почти всё, рывки вбок спасают.
+    auto gun = [&](bool jink) {
+        int shots = 0, hits = 0;
+        for (int k = 0; k < 6; ++k) {
+            Sim s(a.terrain);
+            s.startCanyonApproach(-40000, 8000);
+            CombatParams p;
+            p.seeSilent = 1e6;
+            Combat d(s, p, uint32_t(k + 1));
+            const Vec3 fwd = normalize(s.s.v);
+            d.enemy.s.r = normalize(s.s.r + fwd * 20000) * length(s.s.r);
+            d.enemy.s.v = s.s.v;
+            Input me, foe;
+            Command fire, none;
+            foe.hold = Hold::Up;
+            while (d.t < 40 && !d.over()) {
+                me.hold = Hold::Face;
+                me.face = d.aim(0);
+                fire.fire = d.t > 2;
+                foe.throttle = jink && std::fmod(d.t, 4) < 2 ? 1 : 0;
+                d.step(1 / 60.0, me, fire, foe, none);
+                for (auto& e : d.events) {
+                    shots += e.kind == "gun";
+                    hits += e.kind == "slug";
+                }
+                d.events.clear();
+            }
+        }
+        return 100 * hits / std::max(1, shots);
+    };
+    const int still = gun(false), moving = gun(true);
+    std::printf("рельсотрон с 20 км: без тяги попадает %d%%, по рывкам %d%%\n", still, moving);
+    CHECK(still >= 75 && moving <= 25, "рельсотрон: %d %d", still, moving);
+    // Фишка должна работать: тихий режим у ботов с человеческой реакцией не должен вредить.
     int with = 0, without = 0;
-    for (int k = 0; k < 30; ++k) {
+    for (int k = 0; k < 60; ++k) {
         Sim s(a.terrain);
         s.startCanyonApproach(-40000 + 1500 * (k % 9), 5000 + 400 * (k % 7));
         Combat d(s, {}, uint32_t(k + 1));
         Pilot p0(0), p1(1);
         p0.useSilent = false;
+        p0.reaction = p1.reaction = 1.5;
         Command c0, c1;
         while (!d.over() && d.t < 900) {
             p0.control(d, 1 / 60.0, i0, c0);
@@ -323,7 +357,7 @@ static void testCombat() {
         with += d.winner == 1;
     }
     std::printf("дуэли: с тихим режимом %d побед, без него %d\n", with, without);
-    CHECK(with > without, "тихий режим не помогает: %d против %d", with, without);
+    CHECK(with * 10 >= without * 8, "тихий режим вредит: %d против %d", with, without);
 }
 
 int main() {

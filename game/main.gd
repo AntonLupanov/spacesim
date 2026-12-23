@@ -268,7 +268,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_SPACE: _launch()
 			KEY_F:
 				if fight:
-					if fs.get("decoys_left", 0) > 0:
+					if fs.get("decoy_wait", 0.0) > 0:
+						hud.say("Ловушка готовится: %.0f с" % ceilf(fs["decoy_wait"]), hud.AMBER)
+					elif fs.get("decoys_left", 0) > 0:
 						decoy = true
 					else:
 						hud.say("Ловушек нет", hud.AMBER)
@@ -308,6 +310,11 @@ func _launch() -> void:
 		hud.say("Пусковая разбита", hud.RED)
 	else:
 		launch = true
+
+func _gun() -> bool:
+	if loading > 0 or fs.is_empty() or fs["slugs_left"] <= 0 or sim.get_bot():
+		return false
+	return Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_physical_key_pressed(KEY_ENTER)
 
 func _silent(on: bool) -> void:
 	if not fight:
@@ -351,7 +358,7 @@ func _process(dt: float) -> void:
 			loading = 0
 		dt = 0.0
 	if fight and dt > 0:
-		sim.combat_command(launch, decoy, silent, radar)
+		sim.combat_command(launch, decoy, silent, radar, _gun())
 		launch = false
 		decoy = false
 	var real: float = sim.advance(dt, WARPS[warp_i])
@@ -455,6 +462,11 @@ func _event(e: Dictionary) -> void:
 			hud.say("КАЗ сбил ракету, корабль задели обломки" if me else "Попадание: противника задели обломки", hud.RED if me else hud.GREEN)
 			fview.flash(pos, 220, 1.2, Color(1, 0.8, 0.55))
 			if me: shake = 1.0
+		"gun": if not me and not fs["foe_live"]: hud.say("Вспышка: противник стреляет из рельсотрона", hud.RED)
+		"slug":
+			hud.say("Снаряд рельсотрона попал в корабль! Дайте тягу вбок" if me else "Попадание из рельсотрона", hud.RED if me else hud.GREEN)
+			fview.flash(pos, 90, 0.5, Color(0.7, 0.85, 1.0))
+			if me: shake = 1.0
 		"direct", "destroyed", "crash":
 			fview.flash(pos, 900, 3.5, Color(1, 0.85, 0.65))
 			if me: shake = 2.0
@@ -537,6 +549,7 @@ func _shots() -> void:
 			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
 	if only == "" or only.contains("b"):
 		await _fight_shots()
+		await _gun_shot()
 	get_tree().quit()
 
 # Бой бота с ботом; снимаем первые кадры, где случилось нужное.
@@ -581,6 +594,36 @@ func _fight_shots() -> void:
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [shots_dir, got])
 		_log("%s: %.0f с боя" % [got, t])
+
+# Рельсотрон крупным планом: 20 км до цели, выстрел игрока.
+func _gun_shot() -> void:
+	fight = true
+	duel_seed = 6
+	_restart()
+	sim.reset_canyon(5000, 6000)
+	sim.combat_start(cfg.get("combat", {}), 7)
+	sim.set_bot(false)
+	chase = false
+	var fired := false
+	for i in 600:
+		sim.set_controls(Vector3.ZERO, Vector3.ZERO, 0.0, true, 4, true)
+		sim.combat_command(false, false, false, true, i > 30)
+		sim.advance(1.0 / 30, 1)
+		_fight_view(1.0 / 30)
+		if fs["slugs"].size() > 0 and i > 200:
+			fired = true
+			break
+	sim.advance(0.1, 1)
+	shake = 0.0
+	for i in 400:
+		_view(0.0, true)
+		if sim.pending() == 0 and i > 6: break
+		OS.delay_msec(4)
+	await get_tree().process_frame
+	_view(0.0, true)
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("%s/b7_gun.png" % shots_dir)
+	_log("b7_gun: %s" % ("выстрел" if fired else "выстрела нет"))
 
 func _shot_view(to: Vector3) -> void:
 	_view(0.0, true)

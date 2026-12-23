@@ -4,6 +4,7 @@ extends Node3D
 var foe: Node3D
 var foe_glow: MeshInstance3D
 var pool: Array[MeshInstance3D] = []
+var tracers: MeshInstance3D
 var flashes := [] # [узел, возраст, срок, размер]
 var glow_tex: GradientTexture2D
 
@@ -20,6 +21,15 @@ func _ready() -> void:
 	foe.set_script(load("res://ship_model.gd"))
 	add_child(foe)
 	foe_glow = _glow(true)
+	tracers = MeshInstance3D.new()
+	tracers.mesh = ImmediateMesh.new()
+	var tm := StandardMaterial3D.new()
+	tm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tm.albedo_color = Color(0.75, 0.9, 1.0)
+	tracers.material_override = tm
+	tracers.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tracers.extra_cull_margin = 16000
+	add_child(tracers)
 	clear()
 
 # fixed: размер на экране не зависит от дальности, иначе факел за 50 км не разглядеть.
@@ -45,6 +55,7 @@ func _glow(fixed: bool) -> MeshInstance3D:
 func clear() -> void:
 	foe.visible = false
 	foe_glow.visible = false
+	tracers.mesh.clear_surfaces()
 	for p in pool:
 		p.visible = false
 	for f in flashes:
@@ -92,6 +103,17 @@ func update(s: Dictionary, dt: float) -> void:
 	for p in s["decoys"]:
 		_put(_take(n), p, 0.05, Color(1.0, 0.55, 0.25))
 		n += 1
+	var line: ImmediateMesh = tracers.mesh
+	line.clear_surfaces()
+	var sl: PackedVector3Array = s["slugs"]
+	if sl.size() > 1:
+		line.surface_begin(Mesh.PRIMITIVE_LINES)
+		for q in sl:
+			line.surface_add_vertex(q)
+		line.surface_end()
+		for i in range(0, sl.size(), 2):
+			_put(_take(n), sl[i], 0.02, Color(0.75, 0.9, 1.0))
+			n += 1
 	for i in range(n, pool.size()):
 		pool[i].visible = false
 

@@ -12,13 +12,14 @@
   },
   "start": { "mode": "combat", "distance_to_canyon": 40000, "altitude": 8000 },
   "combat": {
-    "enemy_reaction": 1.5, "enemy_launch_every": 40, "enemy_missiles": 6, "enemy_decoys": 6,
+    "enemy_reaction": 1.5, "enemy_launch_every": 40, "enemy_missiles": 6, "enemy_decoys": 6, "enemy_gun_every": 5,
     "see_engine": 250000, "see_idle": 90000, "see_silent": 15000, "see_radar": 300000, "radar_range": 120000,
-    "silent_time": 240, "cool_time": 60, "cold_gas_g": 0.25,
+    "silent_time": 240, "cool_time": 60, "cold_gas_g": 0.25, "cold_gas_dv": 60,
     "missiles": 8, "decoys": 8, "kaz": 4,
     "missile_accel_g": 25, "missile_delta_v": 2700, "missile_spread": 0.07, "missile_closing": 2200,
-    "seeker_engine": 80000, "seeker_idle": 30000, "seeker_silent": 1500,
-    "decoy_time": 8, "decoy_coast": 0.7, "decoy_thrust": 0.35, "decoy_regain": 0.4,
+    "seeker_engine": 80000, "seeker_idle": 30000, "seeker_silent": 4000,
+    "decoy_time": 8, "decoy_reload": 4, "decoy_coast": 0.65, "decoy_thrust": 0.35, "decoy_regain": 0.4,
+    "slugs": 24, "slug_speed": 8000, "slug_range": 30000, "slug_reload": 3, "slug_scatter": 0.0006, "slug_damage": 0.16, "slug_heat": 0.06,
     "kaz_range": 150, "debris": 0.35
   },
   "view": { "fov": 70, "terrain_detail": 2.6, "terrain_cache": 2048, "shadow_distance": 16000, "shadow_size": 8192, "ssao": true, "vsync": true }

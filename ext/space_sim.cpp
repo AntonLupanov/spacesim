@@ -76,6 +76,15 @@ void SpaceSim::combat_start(const Dictionary& c, int seed) {
     num("seeker_engine", p.seekerEngine);
     num("seeker_idle", p.seekerIdle);
     num("seeker_silent", p.seekerSilent);
+    num("cold_gas_dv", p.coldGasDv);
+    num("decoy_reload", p.decoyReload);
+    num("slug_speed", p.slugSpeed);
+    num("slug_range", p.slugRange);
+    num("slug_reload", p.slugReload);
+    num("slug_scatter", p.slugScatter);
+    num("slug_damage", p.slugDamage);
+    num("slug_heat", p.slugHeat);
+    cnt("slugs", p.slugs);
     num("kaz_range", p.kazRange);
     num("debris", p.debris);
     num("decoy_time", p.decoyTime);
@@ -90,11 +99,13 @@ void SpaceSim::combat_start(const Dictionary& c, int seed) {
     fight = std::make_unique<sim::Combat>(world, p, uint32_t(seed));
     foe_pilot = sim::Pilot(1);
     my_pilot = sim::Pilot(0);
+    num("enemy_gun_every", foe_pilot.gunEvery);
     num("enemy_reaction", foe_pilot.reaction);
     num("enemy_launch_every", foe_pilot.launchEvery);
     order = {};
 }
-void SpaceSim::combat_command(bool launch, bool decoy, bool silent, bool radar) {
+void SpaceSim::combat_command(bool launch, bool decoy, bool silent, bool radar, bool fire) {
+    order.fire = fire;
     order.launch |= launch;
     order.decoy |= decoy;
     order.silent = silent;
@@ -119,6 +130,21 @@ Dictionary SpaceSim::combat_state() {
     d["missiles_left"] = me.missiles;
     d["decoys_left"] = me.decoys;
     d["kaz"] = me.kaz;
+    d["slugs_left"] = me.slugs;
+    d["gun_reload"] = me.gunReload;
+    d["decoy_wait"] = me.decoyWait;
+    d["cold_gas"] = c.par.coldGasDv > 0 ? std::max(0.0, me.coldGas) / c.par.coldGasDv : 0.0;
+    const Vec3 lead = c.aim(0);
+    d["aim"] = gv(b.toFixed(lead, world.t));
+    d["aim_ok"] = sim::dot(lead, world.forward()) > std::cos(c.par.gunCone);
+    d["gun_range"] = c.par.slugRange;
+    d["under_fire"] = c.underFire(0);
+    PackedVector3Array shots; // пары точек: снаряд и хвост следа
+    for (const auto& g : c.slugs) {
+        shots.push_back(at(g.s.r));
+        shots.push_back(at(g.s.r - (g.s.v - world.s.v) * std::min(g.age, 0.06)));
+    }
+    d["slugs"] = shots;
     d["reload"] = me.reload;
     PackedFloat32Array dmg;
     for (double x : me.damage) dmg.push_back(float(x));
@@ -166,7 +192,7 @@ Dictionary SpaceSim::combat_state() {
     Array ev;
     for (const auto& e : fight->events) {
         // Чужие дела игрок узнаёт, только если видит противника.
-        if (e.side == 1 && !(k.live || e.kind == "debris" || e.kind == "direct" || e.kind == "destroyed" || e.kind == "crash" || e.kind == "decoyed" || e.kind == "miss")) continue;
+        if (e.side == 1 && !(k.live || e.kind == "debris" || e.kind == "direct" || e.kind == "destroyed" || e.kind == "crash" || e.kind == "decoyed" || e.kind == "slug" || e.kind == "gun" || e.kind == "miss")) continue;
         Dictionary x;
         x["side"] = e.side;
         x["kind"] = String::utf8(e.kind.c_str());
@@ -189,7 +215,10 @@ double SpaceSim::advance(double dt, double warp) {
             sim::Input mine = input, theirs;
             sim::Command cm = order, ct;
             if (bot_on) my_pilot.control(*fight, h, mine, cm);
-            else if (input.hold == sim::Hold::Face) mine.face = fight->predicted(0).r - world.s.r;
+            else if (input.hold == sim::Hold::Face) {
+                const Vec3 to = fight->predicted(0).r - world.s.r;
+                mine.face = sim::length(to) < fight->par.slugRange ? fight->aim(0) : to; // вблизи сразу в точку упреждения
+            }
             foe_pilot.control(*fight, h, theirs, ct);
             fight->step(h, mine, cm, theirs, ct);
             order.launch = order.decoy = false;
@@ -601,7 +630,7 @@ void SpaceSim::_bind_methods() {
     ClassDB::bind_method(D_METHOD("combat_start", "config", "seed"), &SpaceSim::combat_start);
     ClassDB::bind_method(D_METHOD("combat_stop"), &SpaceSim::combat_stop);
     ClassDB::bind_method(D_METHOD("in_combat"), &SpaceSim::in_combat);
-    ClassDB::bind_method(D_METHOD("combat_command", "launch", "decoy", "silent", "radar"), &SpaceSim::combat_command);
+    ClassDB::bind_method(D_METHOD("combat_command", "launch", "decoy", "silent", "radar", "fire"), &SpaceSim::combat_command);
     ClassDB::bind_method(D_METHOD("combat_state"), &SpaceSim::combat_state);
     ClassDB::bind_method(D_METHOD("max_warp"), &SpaceSim::max_warp);
     ClassDB::bind_method(D_METHOD("drawn"), &SpaceSim::drawn);
