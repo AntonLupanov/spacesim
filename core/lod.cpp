@@ -64,39 +64,81 @@ PatchMesh buildPatch(const Terrain& t, const PatchKey& k) {
     fill(g, ax, W, cell * 2);
     m.center = g[(N / 2 + 1) * W + N / 2 + 1];
 
-    // Та же область в сетке родителя: каждая вторая вершина общая, остальные лежат на его рёбрах.
-    constexpr int H = N / 2 + 1;
-    std::vector<Vec3> pg(H * H);
-    if (k.level) {
-        const double in = inv * 2;
-        std::vector<double> pa(H * 2);
-        for (int i = 0; i < H; ++i) {
-            pa[i] = warp(k.x >> 1, double(i + (k.x & 1) * N / 2) / N, in);
-            pa[H + i] = warp(k.y >> 1, double(i + (k.y & 1) * N / 2) / N, in);
+    // Крутизна для выбора материала сглажена одинаково на всех уровнях: иначе граница льда и снега прыгает при смене уровня.
+    auto steepness = [&](const PatchKey& kk, int from, int fromY, int count, double kcell) {
+        std::vector<double> ab(count * 2 + 4);
+        const int w = count + 2;
+        const double in = std::ldexp(1.0, -kk.level);
+        for (int i = 0; i < w; ++i) {
+            ab[i] = warp(kk.x, double(from + i - 1) / N, in);
+            ab[w + i] = warp(kk.y, double(fromY + i - 1) / N, in);
         }
-        fill(pg, pa, H, cell * 4);
-    }
+        std::vector<Vec3> q(w * w);
+        fill(q, ab, w, std::max(kcell * 2, 120.0));
+        std::vector<double> r(count * count);
+        for (int j = 0; j < count; ++j)
+            for (int i = 0; i < count; ++i) {
+                const int c = (j + 1) * w + i + 1;
+                r[j * count + i] = 1 - dot(normalize(cross(q[c + 1] - q[c - 1], q[c + w] - q[c - w])), normalize(q[c]));
+            }
+        return r;
+    };
+    // Та же область в сетках родителя (up = 1) и деда (up = 2).
+    struct Coarse {
+        int step = 0, side = 0;
+        std::vector<Vec3> p;
+        std::vector<double> st;
+    } up1, up2;
+    auto coarse = [&](int up) {
+        Coarse c;
+        const PatchKey kk{k.face, k.level - up, k.x >> up, k.y >> up};
+        c.step = 1 << up;
+        c.side = N / c.step + 1;
+        const int x0 = (k.x & (c.step - 1)) * N / c.step, y0 = (k.y & (c.step - 1)) * N / c.step;
+        std::vector<double> ab(c.side * 2);
+        const double in = std::ldexp(1.0, -kk.level);
+        for (int i = 0; i < c.side; ++i) {
+            ab[i] = warp(kk.x, double(i + x0) / N, in);
+            ab[c.side + i] = warp(kk.y, double(i + y0) / N, in);
+        }
+        c.p.resize(c.side * c.side);
+        fill(c.p, ab, c.side, cell * c.step * 2);
+        c.st = steepness(kk, x0, y0, c.side, cell * c.step);
+        return c;
+    };
+    if (k.level >= 1) up1 = coarse(1);
+    if (k.level >= 2) up2 = coarse(2);
+    // Значение на грубой сетке в вершине (i, j). Диагональ треугольников идёт из (i,j) в (i+1,j+1).
+    auto on = [&](const Coarse& c, const auto& v, int i, int j) {
+        const int x = std::min(i / c.step, c.side - 2), y = std::min(j / c.step, c.side - 2);
+        const double fx = double(i - x * c.step) / c.step, fy = double(j - y * c.step) / c.step;
+        const auto &a = v[y * c.side + x], &e = v[(y + 1) * c.side + x + 1], &m = fx >= fy ? v[y * c.side + x + 1] : v[(y + 1) * c.side + x];
+        return fx >= fy ? a * (1 - fx) + m * (fx - fy) + e * fy : a * (1 - fy) + m * (fy - fx) + e * fx;
+    };
+    const std::vector<double> st0 = steepness(k, 0, 0, N + 1, cell);
     auto put = [](std::vector<float>& a, const Vec3& v) {
         a.push_back(float(v.x)); a.push_back(float(v.y)); a.push_back(float(v.z));
     };
     auto normal = [&](int i, int j) {
         return normalize(cross(g[j * W + i + 1] - g[j * W + i - 1], g[(j + 1) * W + i] - g[(j - 1) * W + i]));
     };
-    auto morph = [&](int i, int j) {
-        if (!k.level) return Vec3{};
-        // Диагональ треугольников идёт из (i,j) в (i+1,j+1), поэтому среднюю точку клетки берём по ней.
-        const Vec3 p = (pg[(j / 2) * H + i / 2] + pg[((j + 1) / 2) * H + (i + 1) / 2]) * 0.5;
-        return p - g[(j + 1) * W + i + 1];
+    auto extra = [&](int i, int j) { // сдвиги и крутизна, общие для сетки и юбки
+        const Vec3 p = g[(j + 1) * W + i + 1];
+        const Vec3 p1 = k.level >= 1 ? on(up1, up1.p, i, j) : p, p2 = k.level >= 2 ? on(up2, up2.p, i, j) : p1;
+        const double a = st0[j * V + i], b = k.level >= 1 ? on(up1, up1.st, i, j) : a, c = k.level >= 2 ? on(up2, up2.st, i, j) : b;
+        put(m.morph, p1 - p);
+        put(m.morph2, p2 - p1);
+        put(m.steep, {a, b, c});
+        m.maxMorph = std::max(m.maxMorph, length(p1 - p) + length(p2 - p1));
     };
     m.pos.reserve((V * V + 4 * V) * 3);
     for (int j = 0; j < V; ++j)
         for (int i = 0; i < V; ++i) {
-            Vec3 p = g[(j + 1) * W + i + 1] - m.center, mo = morph(i, j);
+            const Vec3 p = g[(j + 1) * W + i + 1] - m.center;
             m.radius = std::max(m.radius, length(p));
-            m.maxMorph = std::max(m.maxMorph, length(mo));
             put(m.pos, p);
             put(m.nrm, normal(i + 1, j + 1));
-            put(m.morph, mo);
+            extra(i, j);
         }
     // «Юбка»: край, опущенный вглубь, закрывает щели между соседями разной детальности.
     const double drop = cell * 2.5 + 1;
@@ -106,7 +148,7 @@ PatchMesh buildPatch(const Terrain& t, const PatchKey& k) {
             const Vec3 nr = normal(i + 1, j + 1); // против нормали: на отвесной стене «вниз» торчало бы наружу
             put(m.pos, g[(j + 1) * W + i + 1] - m.center - nr * drop);
             put(m.nrm, nr);
-            put(m.morph, morph(i, j));
+            extra(i, j);
         }
 
     // Карта нормалей вчетверо подробнее сетки: светотень видна там, где лишние треугольники не нужны.

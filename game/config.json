@@ -11,5 +11,5 @@
     "land_max_horizontal": 3.0
   },
   "start": { "distance_to_canyon": 40000, "altitude": 8000 },
-  "view": { "fov": 70, "terrain_detail": 2.6, "terrain_cache": 2048, "shadow_distance": 16000, "ssao": true, "vsync": true }
+  "view": { "fov": 70, "terrain_detail": 2.6, "terrain_cache": 2048, "shadow_distance": 16000, "shadow_size": 8192, "ssao": true, "vsync": true }
 }

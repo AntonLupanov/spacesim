@@ -153,6 +153,22 @@ static void testPatches() {
             }
     }
     CHECK(err < 0.01, "переход между уровнями рвётся на %g м", err);
+    // Второй сдвиг приводит вершины внука на поверхность деда, и крутизна совпадает.
+    double err2 = 0, errS = 0;
+    for (int c = 0; c < 16; ++c) {
+        PatchKey ck{near.face, near.level + 2, near.x * 4 + c % 4, near.y * 4 + c / 4};
+        PatchMesh ch = buildPatch(t, ck);
+        const int N = PatchMesh::N, V = N + 1;
+        auto P = [&](const std::vector<float>& a, int i) { return Vec3{a[i * 3], a[i * 3 + 1], a[i * 3 + 2]}; };
+        for (int j = 0; j < V; j += 4)
+            for (int i = 0; i < V; i += 4) {
+                const int q = j * V + i, o = (j / 4 + (ck.y & 3) * N / 4) * V + i / 4 + (ck.x & 3) * N / 4;
+                err2 = std::max(err2, length(ch.center + P(ch.pos, q) + P(ch.morph, q) + P(ch.morph2, q) - par.center - P(par.pos, o)));
+                errS = std::max(errS, std::fabs(double(ch.steep[q * 3 + 2] - par.steep[o * 3])));
+            }
+    }
+    CHECK(err2 < 0.01, "переход через уровень рвётся на %g м", err2);
+    CHECK(errS < 1e-4, "крутизна на разных уровнях расходится на %g", errS);
     auto t0 = std::chrono::steady_clock::now();
     const int cnt = 40;
     for (int i = 0; i < cnt; ++i) buildPatch(t, {near.face, 11, near.x * 4 + i % 4, near.y * 4 + i / 4 % 4});

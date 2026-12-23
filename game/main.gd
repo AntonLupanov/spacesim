@@ -6,6 +6,8 @@ const WARPS := [1.0, 2.0, 4.0, 10.0, 50.0, 100.0, 1000.0, 10000.0, 100000.0]
 var sim: SpaceSim
 var ship: Node3D
 var cam: Camera3D
+var rig: Node3D # корабль, камера и небесные тела: внутри него координаты относительно корабля
+var sun_shown := Vector3.ZERO
 var hud: Control
 var sun: DirectionalLight3D
 var env: Environment
@@ -80,8 +82,11 @@ func _ready() -> void:
 	sun.light_energy = 1.55
 	sun.light_color = Color(1.0, 0.97, 0.92)
 	sun.shadow_normal_bias = 2.5
+	sun.shadow_blur = 1.3
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = view.get("shadow_distance", 16000)
+	sun.directional_shadow_blend_splits = true
+	RenderingServer.directional_shadow_atlas_set_size(int(view.get("shadow_size", 8192)), true)
 	sun.directional_shadow_split_1 = 0.012
 	sun.directional_shadow_split_2 = 0.07
 	sun.directional_shadow_split_3 = 0.3
@@ -101,14 +106,16 @@ func _ready() -> void:
 	sim.configure(cfg.get("ship", {}))
 	sim.set_detail(view.get("terrain_detail", 2.6))
 	sun_dir = sim.sun_direction()
+	rig = Node3D.new()
+	add_child(rig)
 	ship = Node3D.new()
 	ship.set_script(load("res://ship_model.gd"))
-	add_child(ship)
+	rig.add_child(ship)
 	cam = Camera3D.new()
 	cam.near = 0.2
 	cam.far = 3.0e6
 	cam.fov = view.get("fov", 70)
-	add_child(cam)
+	rig.add_child(cam)
 	cam.current = true
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -123,6 +130,8 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shots="):
 			shots_dir = a.trim_prefix("--shots=")
+		elif a.begins_with("--motion="):
+			_motion(a.trim_prefix("--motion="))
 		elif a.begins_with("--bench="):
 			_bench(float(a.trim_prefix("--bench=")))
 	if shots_dir != "" and shots_dir != "-":
@@ -170,7 +179,7 @@ func _far_body(n: String) -> void:
 		saturn_mat = mat
 	m.material_override = mat
 	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(m)
+	rig.add_child(m)
 	far[n] = m
 	if n == "Сатурн":
 		var r := MeshInstance3D.new()
@@ -295,17 +304,20 @@ func _view(dt: float, force_path: bool) -> void:
 			f = -b.z
 		var o := (-f).rotated(up, yaw)
 		o = o.rotated(up.cross(o).normalized(), -0.22 + pitch * 0.9)
-		var pos := o * zoom
-		cam.position = pos
-		cam.look_at(Vector3.ZERO, up)
+		cam.position = o * zoom
+		cam.basis = Basis.looking_at(-o, up)
 	else:
 		cam.position = b * Vector3(0, 1.9, -6.2)
 		cam.basis = b * Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
 	var us := Time.get_ticks_usec()
 	sim.update_terrain(cam.position, dt)
+	rig.position = sim.ship_offset()
 	terrain_ms = maxf(terrain_ms, (Time.get_ticks_usec() - us) / 1000.0)
 	var sv: Vector3 = sim.to_view(sun_dir)
-	sun.look_at_from_position(Vector3.ZERO, -sv, Vector3.UP)
+	# Спутник вращается, и солнце медленно ползёт. Поворачиваем свет шагами по 0,03 градуса: между ними тени стоят неподвижно.
+	if sun_shown.distance_to(sv) > 0.0005:
+		sun_shown = sv
+		sun.look_at_from_position(Vector3.ZERO, -sv, Vector3.UP)
 	sky_mat.set_shader_parameter("sun", sv)
 	sky_mat.set_shader_parameter("ax", sim.to_view(Vector3.RIGHT))
 	sky_mat.set_shader_parameter("az", sim.to_view(Vector3.BACK))
@@ -398,6 +410,26 @@ func _shots() -> void:
 		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [shots_dir, p[2]])
 		_log("%s: рельеф готов за %d мс (%d кадров), участков %d, треугольников %d" % [p[2], Time.get_ticks_msec() - t0, n, sim.drawn(),
 			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
+	get_tree().quit()
+
+# Кадры подряд через полметра полёта по ущелью: по разнице соседних видно скачки рельефа и дрожание теней.
+func _motion(dir: String) -> void:
+	shots_dir = "-"
+	hud.visible = false
+	DirAccess.make_dir_recursive_absolute(dir)
+	sim.set_bot(true)
+	for i in 840:
+		sim.advance(0.5, 1)
+	for f in 48:
+		sim.advance(0.005, 1) # полметра: сдвиг картинки мал, видны только скачки
+		_view(0.7, false)
+		var n := 0
+		while n < 4000 and (sim.pending() > 0 or n < 3):
+			OS.delay_msec(3)
+			_view(0.7, false)
+			n += 1
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("%s/%02d.png" % [dir, f])
 	get_tree().quit()
 
 # Полёт бота в реальном времени с ускорением k: успевает ли рельеф догружаться. Можно запускать без окна.

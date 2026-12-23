@@ -47,14 +47,15 @@ func _marker(dir: Vector3, c: Color, retro := false) -> void:
 func _draw() -> void:
 	if data.is_empty():
 		return
+	var base: Vector3 = cam.get_parent().position if cam else Vector3.ZERO # точки пути заданы относительно корабля
 	if cam and path.size() > 1:
 		var prev := Vector2.ZERO
 		var ok := false
 		for i in path.size():
-			if path[i].length() < 30.0 or cam.is_position_behind(path[i]):
+			if path[i].length() < 30.0 or cam.is_position_behind(path[i] + base):
 				ok = false
 				continue
-			var p := cam.unproject_position(path[i])
+			var p := cam.unproject_position(path[i] + base)
 			if ok:
 				draw_line(prev, p, Color(RED if impact >= 0 else GREEN, 0.75), 2, true)
 			prev = p

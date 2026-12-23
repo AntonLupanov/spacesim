@@ -16,6 +16,8 @@ static constexpr int MAX_LEVEL = 12;        // клетка около 2 м, т�
 static constexpr double UPLOAD_BUDGET_MS = 2.5; // не больше стольких мс кадра на загрузку участков
 static constexpr double PREFETCH = 1.25;    // во столько раз дальше границы перехода начинаем строить участок
 static constexpr double FADE_SECONDS = 0.6;
+static constexpr double REBASE = 3000;      // м от начала координат, после которых переносим его к кораблю
+static constexpr double ROCK_RANGE = 850;   // дальше камни не видны, см. rock.gdshader
 
 SpaceSim::SpaceSim() {
     unsigned n = std::thread::hardware_concurrency();
@@ -230,25 +232,36 @@ void SpaceSim::upload(const sim::PatchKey& k, const sim::PatchMesh& m) {
         memcpy(uv.ptrw(), u.data(), u.size() * 4);
     }
     PackedVector3Array v, n;
-    PackedFloat32Array mo;
+    PackedFloat32Array mo, mo2;
+    PackedColorArray st;
     const int64_t cnt = int64_t(m.pos.size() / 3);
     v.resize(cnt);
     n.resize(cnt);
     mo.resize(cnt * 3);
+    mo2.resize(cnt * 3);
+    st.resize(cnt);
+    for (int64_t i = 0; i < cnt; ++i) { // в шейдере умножается обратно на 0.6
+        auto q = [&](int c) { return CLAMP(m.steep[size_t(i * 3 + c)] / 0.6f, 0.0f, 1.0f); };
+        st.set(i, Color(q(0), q(1), q(2)));
+    }
     memcpy(v.ptrw(), m.pos.data(), m.pos.size() * 4);
     memcpy(n.ptrw(), m.nrm.data(), m.nrm.size() * 4);
     memcpy(mo.ptrw(), m.morph.data(), m.morph.size() * 4);
+    memcpy(mo2.ptrw(), m.morph2.data(), m.morph2.size() * 4);
     Array a;
     a.resize(Mesh::ARRAY_MAX);
     a[Mesh::ARRAY_VERTEX] = v;
     a[Mesh::ARRAY_NORMAL] = n;
     a[Mesh::ARRAY_TEX_UV] = uv;
     a[Mesh::ARRAY_CUSTOM0] = mo;
+    a[Mesh::ARRAY_CUSTOM1] = mo2;
+    a[Mesh::ARRAY_COLOR] = st;
     a[Mesh::ARRAY_INDEX] = idx;
     Ref<ArrayMesh> mesh;
     mesh.instantiate();
     mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, a, Array(), Dictionary(),
-                                  BitField<Mesh::ArrayFormat>(int64_t(Mesh::ARRAY_CUSTOM_RGB_FLOAT) << Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT));
+                                  BitField<Mesh::ArrayFormat>(int64_t(Mesh::ARRAY_CUSTOM_RGB_FLOAT) << Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT |
+                                                              int64_t(Mesh::ARRAY_CUSTOM_RGB_FLOAT) << Mesh::ARRAY_FORMAT_CUSTOM1_SHIFT));
     mesh->set_custom_aabb(mesh->get_aabb().grow(real_t(m.maxMorph)));
 
     PackedByteArray px;
@@ -263,10 +276,9 @@ void SpaceSim::upload(const sim::PatchKey& k, const sim::PatchMesh& m) {
     mi->set_material_override(material);
     mi->set_visible(false);
     add_child(mi);
-    // Смещение участка по модулю 1024 м: узор мелких деталей непрерывен и не теряет точность.
+    // Смещение участка по модулю 65536 м: узор мелких деталей непрерывен и не теряет точность.
     auto md = [](double x) { return float(x - std::floor(x / 65536) * 65536); };
     mi->set_instance_shader_parameter("patch_off", Vector3(md(m.center.x), md(m.center.y), md(m.center.z)));
-    mi->set_instance_shader_parameter("patch_up", gv(sim::normalize(m.center)));
     // Граница перехода к родителю и номер грани.
     const double edge = k.level ? split * sim::patchSize(k.parent(), world.terrain->radius()) : 1e12;
     mi->set_instance_shader_parameter("patch_lod", Vector3(float(edge), 1.0f, float(k.face)));
@@ -314,7 +326,7 @@ void SpaceSim::visit(const sim::PatchKey& k, const Vec3& cam, std::vector<uint64
     const double R = world.terrain->radius(), low = R - 2200, high = R + 2800, size = sim::patchSize(k, R);
     const double dist = std::max(0.0, sim::length(cam - n.center) - n.radius), rc = std::max(sim::length(cam), low + 1);
     if (dist > std::sqrt(rc * rc - low * low) + std::sqrt(high * high - low * low)) return; // за горизонтом
-    if (n.rocks) rocks.push_back(k.id());
+    if (n.rocks && dist < ROCK_RANGE) rocks.push_back(k.id());
     if (k.level < MAX_LEVEL && dist < PREFETCH * split * size) {
         bool all = true;
         for (int i = 0; i < 4; ++i) {
@@ -339,6 +351,12 @@ void SpaceSim::visit(const sim::PatchKey& k, const Vec3& cam, std::vector<uint64
 void SpaceSim::update_terrain(const Vector3& camera_offset, double dt) {
     ++frame;
     late_count = 0;
+    const Vec3 me = world.cur().toFixed(world.s.r, world.t);
+    if (world.body != origin_body || sim::length(me - origin) > REBASE) {
+        origin = me;
+        origin_body = world.body;
+    }
+    ship_off = gv(me - origin);
     if (world.body != sim::ENCELADUS) {
         for (uint64_t id : shown) nodes[id].mi->set_visible(false);
         for (uint64_t id : rocks_shown) nodes[id].rocks->set_visible(false);
@@ -365,9 +383,10 @@ void SpaceSim::update_terrain(const Vector3& camera_offset, double dt) {
         sim::PatchKey k{f, 0, 0, 0};
         if (!nodes.count(k.id())) upload(k, sim::buildPatch(*world.terrain, k));
     }
-    const Vec3 me = world.cur().toFixed(world.s.r, world.t), cam = me + sv(camera_offset);
-    material->set_shader_parameter("cam_pos", camera_offset);
-    if (rock_material.is_valid()) rock_material->set_shader_parameter("cam_pos", camera_offset);
+    const Vec3 cam = me + sv(camera_offset);
+    const Vector3 cam_pos = ship_off + camera_offset;
+    material->set_shader_parameter("cam_pos", cam_pos);
+    if (rock_material.is_valid()) rock_material->set_shader_parameter("cam_pos", cam_pos);
     std::vector<uint64_t> next, rocks;
     std::vector<Job> want;
     for (int f = 0; f < 6; ++f) visit({f, 0, 0, 0}, cam, next, want, rocks);
@@ -393,7 +412,11 @@ void SpaceSim::update_terrain(const Vector3& camera_offset, double dt) {
             const Node& p = nodes[n.key.parent().id()];
             // Участок догрузился позже, чем был нужен: начинаем с формы родителя и плавно уточняем.
             n.fade = p.shown_at + 1 == frame && n.key.level ? 0.0 : 1.0;
+            const Node& g = nodes[p.key.parent().id()];
             n.mi->set_instance_shader_parameter("patch_tex", Vector4(float(n.layer), float(p.layer), 0.5f * (n.key.x & 1), 0.5f * (n.key.y & 1)));
+            const bool two = n.key.level >= 2; // у первого уровня деда нет, вместо него родитель
+            n.mi->set_instance_shader_parameter("patch_tex2", two ? Vector4(float(g.layer), 0.25f * (n.key.x & 3), 0.25f * (n.key.y & 3), 0.25f)
+                                                                  : Vector4(float(p.layer), 0.5f * (n.key.x & 1), 0.5f * (n.key.y & 1), 0.5f));
             n.mi->set_visible(true);
         }
         if (fresh || n.fade < 1) {
@@ -401,14 +424,14 @@ void SpaceSim::update_terrain(const Vector3& camera_offset, double dt) {
             const double edge = n.key.level ? split * sim::patchSize(n.key.parent(), world.terrain->radius()) : 1e12;
             n.mi->set_instance_shader_parameter("patch_lod", Vector3(float(edge), float(n.fade), float(n.key.face)));
         }
-        n.mi->set_position(gv(n.center - me));
+        n.mi->set_position(gv(n.center - origin));
     }
     for (uint64_t id : rocks_shown) {
         auto it = nodes.find(id);
         if (it != nodes.end() && it->second.used != frame) it->second.rocks->set_visible(false);
     }
     for (uint64_t id : rocks) {
-        nodes[id].rocks->set_position(gv(nodes[id].center - me));
+        nodes[id].rocks->set_position(gv(nodes[id].center - origin));
         nodes[id].rocks->set_visible(true);
     }
     rocks_shown.swap(rocks);
@@ -436,6 +459,7 @@ void SpaceSim::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_rocks", "mesh", "material"), &SpaceSim::set_rocks);
     ClassDB::bind_method(D_METHOD("cached"), &SpaceSim::cached);
     ClassDB::bind_method(D_METHOD("pending"), &SpaceSim::pending);
+    ClassDB::bind_method(D_METHOD("ship_offset"), &SpaceSim::ship_offset);
     ClassDB::bind_method(D_METHOD("drawn"), &SpaceSim::drawn);
     ClassDB::bind_method(D_METHOD("late"), &SpaceSim::late);
 }

@@ -56,12 +56,17 @@ static void noise(const Batch& p, double wave, uint32_t s, float* out) {
         out[i] = b0 + (b1 - b0) * w;
     }
 }
+// Мельчайшая доступная волна входит не сразу, а в течение двух уровней детализации: меньше скачок формы.
+static float appear(double wave, double minWave) {
+    return minWave <= 0 ? 1.f : float(clampd(wave / minWave - 1, 0, 1));
+}
 static void fbm(const Batch& p, double wave, double minWave, int oct, uint32_t s, float* sum) {
     float n[B], a = 1;
     std::fill(sum, sum + p.n, 0.f);
     for (int i = 0; i < oct && wave >= minWave; ++i, wave *= 0.5, a *= 0.5f) {
         noise(p, wave, s + i, n);
-        for (int j = 0; j < p.n; ++j) sum[j] += a * n[j];
+        const float k = a * appear(wave, minWave);
+        for (int j = 0; j < p.n; ++j) sum[j] += k * n[j];
     }
 }
 static void ridged(const Batch& p, double wave, double minWave, int oct, uint32_t s, float* sum) {
@@ -70,12 +75,15 @@ static void ridged(const Batch& p, double wave, double minWave, int oct, uint32_
     std::fill(w, w + p.n, 1.f);
     for (int i = 0; i < oct && wave >= minWave; ++i, wave *= 0.48, a *= 0.5f) {
         noise(p, wave, s + i, n);
+        const float k = a * appear(wave, minWave);
+        // Острый гребень скругляем до того, что видно на этом уровне: иначе склоны рябят точками и меняются при смене уровня.
+        const float e = 0.02f + 0.3f * float(minWave / wave), e2 = e * e;
         for (int j = 0; j < p.n; ++j) {
-            float r = 1 - std::fabs(n[j]);
+            float r = 1 - std::sqrt(n[j] * n[j] + e2);
             r *= r * w[j];
             const float q = r * 1.8f;
             w[j] = q > 1 ? 1.f : q;
-            sum[j] += a * r;
+            sum[j] += k * r;
         }
     }
 }
@@ -148,7 +156,7 @@ void Terrain::heights(const Vec3* dir, double* out, int count, double mw) const 
         for (int i = 0; i < n; ++i) out[i] += 2400 * smoothstep(0, 0.45, g[i]) * f[i];
     }
     const struct { double maxWave, cell, amp; } cr[] = {{6000, 14000, 1}, {1800, 4300, 1}, {500, 1100, 1}, {130, 310, 0.8}, {36, 87, 0.7}};
-    for (int k = 0; k < 5; ++k) if (mw < cr[k].maxWave) craters(p, cr[k].cell, seed + 50 + k, cr[k].amp, out);
+    for (int k = 0; k < 5; ++k) if (mw < cr[k].maxWave) craters(p, cr[k].cell, seed + 50 + k, cr[k].amp * appear(cr[k].maxWave, mw), out);
 
     // Ущелье. Стены считаем, только если до него достают хоть какие-то точки пачки.
     double s[B], t[B], ends[B], dist[B];

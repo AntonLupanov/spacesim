@@ -20,7 +20,8 @@ struct PatchMesh {
     static constexpr int ROCK_LEVEL = 11; // камни живут на участках этого уровня (около 190 м)
     Vec3 center;                       // в осях спутника, м
     std::vector<float> pos, nrm;       // по 3 числа на вершину, относительно center
-    std::vector<float> morph;          // сдвиг вершины до формы участка-родителя: по нему идёт плавный переход
+    std::vector<float> morph, morph2;  // сдвиги вершины до формы родителя и от неё до формы деда: по ним идёт плавный переход
+    std::vector<float> steep;          // по 3 числа: крутизна для своей формы, родителя и деда; от неё зависит, лёд это или снег
     std::vector<uint16_t> nmap;        // T*T пар half-float: нормаль в осях грани, октаэдрическая запись
     std::vector<Rock> rocks;
     double radius = 0, maxMorph = 0;

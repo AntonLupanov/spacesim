@@ -14,8 +14,9 @@
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/texture2d_array.hpp>
 
-// Мост между ядром и Godot. Мир рисуется в осях текущего спутника, начало координат — в центре корабля:
-// все большие числа остаются в ядре (double), в Godot попадают только разности.
+// Мост между ядром и Godot. Мир рисуется в осях текущего спутника. Начало координат стоит на месте и переносится
+// к кораблю раз в несколько километров: если двигать его каждый кадр, сетка теней ползёт и тени дрожат.
+// Все большие числа остаются в ядре (double), в Godot попадают только разности.
 class SpaceSim : public godot::Node3D {
     GDCLASS(SpaceSim, godot::Node3D)
 public:
@@ -31,6 +32,7 @@ public:
 
     godot::Dictionary telemetry() const;
     godot::Basis ship_basis() const;
+    godot::Vector3 ship_offset() const { return ship_off; } // место корабля относительно начала координат Godot
     godot::Vector3 to_view(const godot::Vector3& inertial) const; // направление -> оси мира Godot
     godot::Array sky_bodies() const;
     godot::PackedVector3Array forecast(double seconds, int points);
@@ -71,6 +73,9 @@ private:
     std::unordered_map<uint64_t, Node> nodes;
     std::vector<uint64_t> shown;
     uint64_t frame = 0;
+    sim::Vec3 origin;
+    int origin_body = -1;
+    godot::Vector3 ship_off;
     int drawn_count = 0, late_count = 0;
     double split = 2.6; // чем больше, тем детальнее вдали
     std::vector<int> free_layers;
