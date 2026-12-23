@@ -56,8 +56,18 @@ State Combat::predicted(int side) const {
     return propagate(enemy.bodies[ENCELADUS].mu, k.s, t - k.seen);
 }
 
+const Missile* Combat::gunMissile(int side) const {
+    if (!f[side].antiMissile) return nullptr;
+    const Missile* best = nullptr;
+    for (auto& m : missiles) // только после разгона: пока ракета ускоряется, путь не предсказать
+        if (m.owner != side && m.seen[side] && m.decoy < 0 && !m.boost && m.closing > 50 &&
+            length(m.s.r - f[side].ship->s.r) < par.slugVsMissile && (!best || m.tgo < best->tgo)) best = &m;
+    return best;
+}
+
 Vec3 Combat::aim(int side) const {
-    const State e = predicted(side), &m = f[side].ship->s;
+    const Missile* inc = gunMissile(side);
+    const State e = inc ? inc->s : predicted(side), &m = f[side].ship->s;
     const Vec3 r = e.r - m.r, v = e.v - m.v; // притяжение на обоих почти одинаково, поэтому счёт относительный
     double tof = length(r) / par.slugSpeed;
     for (int i = 0; i < 4; ++i) tof = length(r + v * tof) / par.slugSpeed;
@@ -98,7 +108,7 @@ void Combat::prepare(int side, Input& in, const Command& c, double dt) {
     } else {
         a.heat = std::max(0.0, a.heat - dt / par.coolTime * (1 - 0.7 * a.damage[SYS_RADIATOR]));
     }
-    in.throttle *= 1 - 0.8 * a.damage[SYS_ENGINE];
+    in.throttle *= 1 - par.engineLoss * a.damage[SYS_ENGINE];
     a.throttle = a.ship->propellant > 0 ? in.throttle : 0;
     double see = a.silent ? par.seeSilent : par.seeIdle * (1 + a.heat); // сброс тепла заметнее
     if (length(in.rcs) > 0.05 && !a.silent) see = std::max(see, par.seeIdle * 1.2);
@@ -137,7 +147,7 @@ void Combat::prepare(int side, Input& in, const Command& c, double dt) {
     }
     if (c.fire && a.slugs > 0 && a.gunReload <= 0 && a.alive && a.track.known && a.damage[SYS_LAUNCHER] < 0.8) {
         const Vec3 at = aim(side);
-        if (dot(at, a.ship->forward()) > std::cos(par.gunCone) && length(predicted(side).r - a.ship->s.r) < par.slugRange) {
+        if (dot(at, a.ship->forward()) > std::cos(par.gunCone) && (gunMissile(side) || length(predicted(side).r - a.ship->s.r) < par.slugRange)) {
             --a.slugs;
             a.gunReload = par.slugReload;
             a.flash = par.slugFlash;
@@ -160,6 +170,7 @@ void Combat::prepare(int side, Input& in, const Command& c, double dt) {
         m.owner = side;
         m.s = a.ship->s;
         m.s.v += a.ship->q.rotate({0, -1, 0}) * 20;
+        m.blind = par.missileBlind * (0.7 + 0.6 * rnd());
         m.dv = par.missileDv * (1 + par.missileSpread * (2 * rnd() - 1));
         m.seen[side] = true;
         missiles.push_back(m);
@@ -256,7 +267,7 @@ void Combat::moveMissiles(double dt) {
             const Vec3 need = los1 * std::min(par.missileClosing, 300 + std::sqrt(dist) * 12) + v;
             if (length(need) < maxA * dt * 1.5 || m.dv < par.missileDv * 0.25) m.boost = false;
             else acc = normalize(need) * maxA;
-        } else if (m.tgo < 1e8) { // гасим промах, который получится без поправок
+        } else if (m.tgo < 1e8 && (m.decoy >= 0 || m.tgo > m.blind)) { // гасим промах, который получится без поправок
             const Vec3 miss = r + v * m.tgo, side = miss - los1 * dot(miss, los1);
             const double want = 3 * length(side) / (m.tgo * m.tgo);
             if (length(side) > 12 && want > 1.5) acc = normalize(side) * std::min(maxA, want);
@@ -320,8 +331,21 @@ void Combat::moveSlugs(double dt) {
                 say(1 - g.owner, "destroyed", 0, b.ship->s.r);
             }
             g.age = 1e9;
-        } else if (alt < 2700 && alt < enemy.terrain->height(normalize(e.toFixed(g.s.r, t)), 50)) g.age = 1e9;
+        }
+        for (Missile& m : missiles) {
+            if (m.owner == g.owner || m.id == 0) continue;
+            const Vec3 q0 = before - (m.s.r - m.s.v * dt), dq = g.s.r - m.s.r - q0;
+            const double kq = clampd(-dot(q0, dq) / std::max(1e-9, dot(dq, dq)), 0, 1);
+            if (length(q0 + dq * kq) < par.slugMissileHit) {
+                say(g.owner, "shotdown", 0, m.s.r);
+                m.id = 0;
+                g.age = 1e9;
+                break;
+            }
+        }
+        if (g.age < 1e8 && alt < 2700 && alt < enemy.terrain->height(normalize(e.toFixed(g.s.r, t)), 50)) g.age = 1e9;
     }
+    missiles.erase(std::remove_if(missiles.begin(), missiles.end(), [](const Missile& m) { return m.id == 0; }), missiles.end());
     const double life = par.slugRange / par.slugSpeed;
     slugs.erase(std::remove_if(slugs.begin(), slugs.end(), [&](const Slug& g) { return g.age > life; }), slugs.end());
 }
@@ -388,6 +412,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
     gunIn -= dt;
     jink -= dt;
     fired = c.underFire(side) ? 6 : fired - dt;
+    if (fired <= 0) jink = -10; // обстрел кончился, в следующий раз выберем сторону заново
     lost = me.track.live ? 0 : lost + dt;
     const Vec3 up = normalize(s.s.r), vs = s.surfVel();
     const State foe = c.predicted(side);
@@ -403,7 +428,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             if (tg < 20 && (!th || tg < th->tgo)) th = &m;
         }
     Vec3 want, slide; // куда ускоряться маршевым и холодным газом
-    hide = false;
+    hide = calm = false;
     // Полёт у спутника: держим высоту и умеренную скорость, иначе бой уйдёт с орбиты.
     double ahead = clear;
     for (double tt : {2.0, 5.0, 9.0, 14.0, 20.0}) {
@@ -430,18 +455,18 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             brake = length(flat) > 300;
         }
         lat = normalize(flat) * (brake ? -1.0 : 1.0) + up * (ahead < 2500 ? 0.7 : vv > 150 ? -0.5 : 0.0) + los * 0.4; // вбок и от ракеты: слабее удар обломков
-        want = normalize(lat);
-        if (tg < decoyAt && tg > 0.8 && useDecoys && me.decoys > 0 && me.decoyWait <= 0 && sinceDecoy > 2.2) {
+        lat = normalize(lat);
+        // Нос поперёк заранее, ловушка без тяги, потом короткий рывок до самого удара. Ракету, ушедшую на ловушку, не боимся.
+        slide = lat;
+        hide = true;
+        if (tg < decoyAt && tg > 2.5 && useDecoys && me.decoys > 0 && me.decoyWait <= 0 && sinceDecoy > 2.2) {
             cmd.decoy = true;
             sinceDecoy = 0;
         }
-        // Короткий рывок сбивает расчёт, потом тишина: ракета летит туда, где нас уже нет, а холодный газ уводит ещё дальше.
-        if (useSilent && tg < hideAt && me.heat < 0.85 && !me.overheated) {
-            hide = true;
-            slide = want;
-            want = {};
+        if (tg < breakAt && th->decoy < 0 && std::fmod(th->id * 0.618034, 1.0) < skill) {
+            want = lat;
+            hide = false;
         }
-        if (coastDecoy && sinceDecoy < 1.2) want = {}; // без тяги нас труднее отличить от ловушки
     } else {
         const bool good = me.track.known && me.track.error < 2500;
         const double speed = length(vs), alt = clampd((3500 - clear) / 4000, -1, 1);
@@ -454,16 +479,26 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         }
         if (burnLeft > 0) {
             want = burnDir;
-        } else if (speed > 420) {
+            calm = sinceLaunch > 3;
+        } else if (speed > cruise + 20) {
             mood = "торможение";
             want = -normalize(vs);
         } else if (clear > 9000 && vv > -30) {
             mood = "снижение";
             want = normalize(-up - vs * 0.002);
-        } else if (dist > standoff && dot(vs, dir) < 180 && lost < 120) {
-            mood = "сближение";
-            const Vec3 flat = dir - up * dot(dir, up);
-            want = normalize(flat + up * alt);
+        } else if (lost < 120 && (pulse -= dt) < 0) {
+            // Не висим: каждые несколько секунд короткий рывок с новым курсом — вперёд, вбок или прочь, если подошли вплотную.
+            mood = "атака";
+            side2 = std::sin(c.t * 5 + side) > 0 ? 1 : -1;
+            const Vec3 flat = normalize(dir - up * dot(dir, up)), flank = cross(flat, up) * side2;
+            const double ahead2 = dist > standoff ? 1.0 : dist < standoff * 0.6 ? -1.0 : 0.0;
+            burnDir = flat * ahead2 + flank * 0.8 + up * alt;
+            const Vec3 vflat = vs - up * vv;
+            if (length(vflat) > cruise * 0.8) burnDir = burnDir - vflat * (1.5 / cruise); // гасим набранное
+            burnDir = normalize(burnDir);
+            burnLeft = 9;
+            pulse = 2 + 2 * std::fabs(std::sin(c.t * 3));
+            want = burnDir;
         } else {
             mood = "дрейф";
             if (lost > 45 && radarLeft < -40) radarLeft = 4;
@@ -472,13 +507,16 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
     // По нам стреляют из рельсотрона: рывки вбок. Последние секунды до ракеты важнее.
     const bool shotAt = evade && fired > 0 && !low && (!th || length(s.s.r - th->s.r) > 15000);
     if (shotAt) {
-        if (jink < -1) {
-            jink = 2;
-            jinkDir = normalize(cross(dir, up) * (std::sin(c.t * 7) > 0 ? 1.0 : -1.0) + up * (ahead < 2500 ? 0.7 : 0.2));
-            if (length(vs) > 400 && dot(jinkDir, vs) > 0) jinkDir = jinkDir - normalize(vs) * (2 * dot(jinkDir, normalize(vs)));
-        }
+        // Сторону держим весь обстрел: разворот кормой вперёд занял бы дольше, чем летит снаряд.
+        if (jink < -5) {
+            side2 = std::sin(c.t * 7) > 0 ? 1 : -1;
+            jinkDir = cross(dir, up) * side2 + up * (ahead < 2500 ? 0.7 : 0.2);
+            if (length(vs) > cruise * 0.7 && dot(jinkDir, vs) > 0) jinkDir = jinkDir - vs * (2 * dot(jinkDir, vs) / dot(vs, vs));
+            jinkDir = normalize(jinkDir);
+            jink = 3;
+        } else if (jink < -2) jink = 3;
         want = jink > 0 ? jinkDir : Vec3{};
-        hide = false;
+        hide = calm = false;
     }
     cmd.radar = radarLeft > 0;
     cmd.silent = useSilent && length(want) < 0.1 && !cmd.radar && (!th || hide) && me.heat < 0.9;
@@ -486,7 +524,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         in.hold = Hold::Face;
         in.face = want;
         const double al = dot(s.forward(), normalize(want));
-        in.throttle = al > 0.9 ? 1 : 0;
+        in.throttle = al > 0.9 ? (shotAt ? 0.4 : calm ? gentle : 1) : 0;
         if (low) in.rcs = s.q.conj().rotate(up);
     } else if (hide) {
         in.hold = Hold::Face; // нос держим по направлению следующего рывка

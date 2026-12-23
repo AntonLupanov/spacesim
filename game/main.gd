@@ -265,6 +265,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_2: hold = 2
 			KEY_3: hold = 3
 			KEY_4: hold = 4 if fight else 0
+			KEY_5: hold = 5 if fight else 0
+			KEY_6: hold = 6 if fight else 0
 			KEY_SPACE: _launch()
 			KEY_F:
 				if fight:
@@ -314,7 +316,13 @@ func _launch() -> void:
 func _gun() -> bool:
 	if loading > 0 or fs.is_empty() or fs["slugs_left"] <= 0 or sim.get_bot():
 		return false
-	return Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_physical_key_pressed(KEY_ENTER)
+	var on := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_physical_key_pressed(KEY_ENTER)
+	# Вслепую снаряд не попадёт: расчёт врёт на десятки метров. Радар включаем сами.
+	if on and not radar and not fs["foe_live"] and not fs["aim_missile"] and fs["foe_pos"].length() < fs["gun_range"]:
+		radar = true
+		silent = false
+		hud.say("Цель не видна: включаю радар (Y — выключить)", hud.AMBER)
+	return on
 
 func _silent(on: bool) -> void:
 	if not fight:
@@ -439,6 +447,7 @@ func _fight_view(dt: float) -> void:
 		_event(e)
 	fview.update(fs, dt)
 	hud.fight = fs
+	hud.hold = hold
 
 func _event(e: Dictionary) -> void:
 	var me: bool = e["side"] == 0
@@ -455,7 +464,9 @@ func _event(e: Dictionary) -> void:
 		"decoyed":
 			hud.say("Наша ракета ушла на ловушку" if me else "Ракета противника ушла на ловушку", hud.AMBER if me else hud.GREEN)
 			fview.flash(pos, 150, 0.8, Color(1, 0.7, 0.4))
-		"miss": hud.say("Наша ракета промахнулась" if me else "Ракета противника промахнулась", hud.AMBER if me else hud.GREEN)
+		"miss":
+			if not me and throttle > 0: hud.say("Ракета прошла: снимите тягу (X), 6 и тяга — вернуться", hud.AMBER)
+			hud.say("Наша ракета промахнулась" if me else "Ракета противника промахнулась", hud.AMBER if me else hud.GREEN)
 		"ground": if me: hud.say("Наша ракета ударилась о рельеф", hud.AMBER)
 		"overheat": if me: hud.say("Перегрев! Тихий режим закончился", hud.RED)
 		"debris":
@@ -463,6 +474,9 @@ func _event(e: Dictionary) -> void:
 			fview.flash(pos, 220, 1.2, Color(1, 0.8, 0.55))
 			if me: shake = 1.0
 		"gun": if not me and not fs["foe_live"]: hud.say("Вспышка: противник стреляет из рельсотрона", hud.RED)
+		"shotdown":
+			hud.say("Ракета сбита рельсотроном" if me else "Противник сбил нашу ракету", hud.GREEN if me else hud.AMBER)
+			fview.flash(pos, 200, 0.8, Color(1, 0.8, 0.5))
 		"slug":
 			hud.say("Снаряд рельсотрона попал в корабль! Дайте тягу вбок" if me else "Попадание из рельсотрона", hud.RED if me else hud.GREEN)
 			fview.flash(pos, 90, 0.5, Color(0.7, 0.85, 1.0))
@@ -493,7 +507,7 @@ func _hud(d: Dictionary, b: Basis) -> void:
 	var r := PackedStringArray()
 	r.append("%s, время x%.0f" % [d["body"], WARPS[warp_i]])
 	r.append("Гашение вращения: %s" % ("вкл" if damp else "ВЫКЛ"))
-	r.append("Управление: бот" if sim.get_bot() else "Нос: %s" % ["ручной", "по скорости", "против скорости", "вверх", "на противника"][hold])
+	r.append("Управление: бот" if sim.get_bot() else "Нос: %s" % ["ручной", "по скорости", "против скорости", "вверх", "на цель", "поперёк ракеты", "гасить скорость к противнику"][hold])
 	if d.has("canyon_s"):
 		var s: float = d["canyon_s"]
 		r.append("До ущелья %s" % _len(-s) if s < 0 else "Ущелье: пройдено %s из 70 км" % _len(s))

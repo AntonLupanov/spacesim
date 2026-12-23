@@ -53,7 +53,8 @@ void SpaceSim::set_controls(const Vector3& stick, const Vector3& rcs, double thr
     input.rcs = sv(rcs);
     input.throttle = throttle;
     input.damp = damp;
-    input.hold = sim::Hold(hold);
+    hold_mode = hold;
+    input.hold = sim::Hold(std::min(hold, 4));
     input.surfaceFrame = surf;
 }
 
@@ -72,6 +73,8 @@ void SpaceSim::combat_start(const Dictionary& c, int seed) {
     num("missile_accel_g", p.missileAccelG);
     num("missile_delta_v", p.missileDv);
     num("missile_spread", p.missileSpread);
+    num("missile_blind", p.missileBlind);
+    num("engine_loss", p.engineLoss);
     num("missile_closing", p.missileClosing);
     num("seeker_engine", p.seekerEngine);
     num("seeker_idle", p.seekerIdle);
@@ -83,6 +86,8 @@ void SpaceSim::combat_start(const Dictionary& c, int seed) {
     num("slug_reload", p.slugReload);
     num("slug_scatter", p.slugScatter);
     num("slug_damage", p.slugDamage);
+    num("slug_missile_hit", p.slugMissileHit);
+    num("slug_vs_missile", p.slugVsMissile);
     num("slug_heat", p.slugHeat);
     cnt("slugs", p.slugs);
     num("kaz_range", p.kazRange);
@@ -102,6 +107,11 @@ void SpaceSim::combat_start(const Dictionary& c, int seed) {
     num("enemy_gun_every", foe_pilot.gunEvery);
     num("enemy_reaction", foe_pilot.reaction);
     num("enemy_launch_every", foe_pilot.launchEvery);
+    fight->f[0].antiMissile = true;
+    if (c.has("enemy_anti_missile")) fight->f[1].antiMissile = bool(c["enemy_anti_missile"]);
+    num("enemy_skill", foe_pilot.skill);
+    num("enemy_standoff", foe_pilot.standoff);
+    num("enemy_throttle", foe_pilot.gentle);
     order = {};
 }
 void SpaceSim::combat_command(bool launch, bool decoy, bool silent, bool radar, bool fire) {
@@ -136,6 +146,7 @@ Dictionary SpaceSim::combat_state() {
     d["cold_gas"] = c.par.coldGasDv > 0 ? std::max(0.0, me.coldGas) / c.par.coldGasDv : 0.0;
     const Vec3 lead = c.aim(0);
     d["aim"] = gv(b.toFixed(lead, world.t));
+    d["aim_missile"] = c.gunMissile(0) != nullptr;
     d["aim_ok"] = sim::dot(lead, world.forward()) > std::cos(c.par.gunCone);
     d["gun_range"] = c.par.slugRange;
     d["under_fire"] = c.underFire(0);
@@ -192,7 +203,7 @@ Dictionary SpaceSim::combat_state() {
     Array ev;
     for (const auto& e : fight->events) {
         // Чужие дела игрок узнаёт, только если видит противника.
-        if (e.side == 1 && !(k.live || e.kind == "debris" || e.kind == "direct" || e.kind == "destroyed" || e.kind == "crash" || e.kind == "decoyed" || e.kind == "slug" || e.kind == "gun" || e.kind == "miss")) continue;
+        if (e.side == 1 && !(k.live || e.kind == "debris" || e.kind == "direct" || e.kind == "destroyed" || e.kind == "crash" || e.kind == "decoyed" || e.kind == "slug" || e.kind == "gun" || e.kind == "shotdown" || e.kind == "miss")) continue;
         Dictionary x;
         x["side"] = e.side;
         x["kind"] = String::utf8(e.kind.c_str());
@@ -205,6 +216,27 @@ Dictionary SpaceSim::combat_state() {
     return d;
 }
 
+sim::Vec3 SpaceSim::fight_nose() {
+    const sim::State foe = fight->predicted(0);
+    const Vec3 to = foe.r - world.s.r;
+    if (hold_mode == 6) {
+        const Vec3 rel = foe.v - world.s.v;
+        return sim::length(rel) > 5 ? rel : to;
+    }
+    if (hold_mode == 5) {
+        const sim::Missile* m = nullptr;
+        for (const auto& x : fight->missiles)
+            if (x.owner == 1 && x.seen[0] && x.decoy < 0 && x.closing > 50 && (!m || x.tgo < m->tgo)) m = &x;
+        const Vec3 l = sim::normalize(m ? world.s.r - m->s.r : -to), up = sim::normalize(world.s.r);
+        // Ближайшее к нынешнему носу направление поперёк; скорость не наращиваем, у земли уходим вверх.
+        Vec3 n = world.forward() - (world.s.v - foe.v) * 0.002 + up * (world.clearance() < 2500 ? 1.5 : 0.1);
+        n = n - l * sim::dot(n, l);
+        if (sim::length(n) < 0.05) n = sim::cross(l, up);
+        return sim::normalize(n);
+    }
+    return fight->gunMissile(0) || sim::length(to) < fight->par.slugRange ? fight->aim(0) : to; // вблизи сразу в точку упреждения
+}
+
 double SpaceSim::advance(double dt, double warp) {
     double left = 0;
     if (fight) {
@@ -215,10 +247,7 @@ double SpaceSim::advance(double dt, double warp) {
             sim::Input mine = input, theirs;
             sim::Command cm = order, ct;
             if (bot_on) my_pilot.control(*fight, h, mine, cm);
-            else if (input.hold == sim::Hold::Face) {
-                const Vec3 to = fight->predicted(0).r - world.s.r;
-                mine.face = sim::length(to) < fight->par.slugRange ? fight->aim(0) : to; // вблизи сразу в точку упреждения
-            }
+            else if (input.hold == sim::Hold::Face) mine.face = fight_nose();
             foe_pilot.control(*fight, h, theirs, ct);
             fight->step(h, mine, cm, theirs, ct);
             order.launch = order.decoy = false;

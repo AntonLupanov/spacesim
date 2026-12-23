@@ -9,6 +9,7 @@ var lines := PackedStringArray()
 var info := PackedStringArray()
 var message := ""
 var show_help := true
+var hold := 0
 var fight := {} # пусто — боя нет
 var feed := [] # [текст, цвет, время появления]
 const GREEN := Color(0.55, 1.0, 0.7)
@@ -18,12 +19,15 @@ const RED := Color(1.0, 0.35, 0.3)
 const HELP_FIGHT := """Бой: собьёте противника раньше, чем он вас
 Двигатель выдаёт вас за 250 км, но путь непредсказуем. В тихом режиме вас видно
 только с 15 км, но путь легко рассчитать, а тепло копится. Горы закрывают обзор.
-Уклонение: полная тяга поперёк ракеты, как только до неё 20 с; позже 10 с не поможет.
+От ракеты: сбейте рельсотроном, за 8 с бросьте ловушку без тяги, за 5 с рывок поперёк на полной тяге.
+Долго газовать не нужно: ракета не успевает довернуть только в последние секунды.
+5 — нос поперёк ракеты, 6 — нос против скорости относительно противника (тяга гасит её)
 Левая кнопка мыши или Enter — рельсотрон: бьёт до 30 км по цели без тяги. По вам так же:
 при обстреле давайте тягу рывками. Противник затих и пропал — подсветите радаром (Y).
+Рельсотрон сбивает и ракеты: летите прямо, нос на ракету (4) и огонь. Так можно идти в атаку.
 Залп из нескольких ракет пробивает защиту лучше одиночных пусков.
 Пробел — ракета, F — ловушка (без тяги, за 8–4 с до удара), G — тихий режим, Y — радар
-4 — нос на противника, M — бой / свободный полёт, B — бот вместо вас
+4 — нос на цель, M — бой / свободный полёт, B — бот вместо вас
 
 """
 const HELP := """Управление
@@ -124,7 +128,7 @@ func _draw_fight() -> void:
 			_text(Vector2(tx, ty + 19), "%s, сближение %+.0f м/с" % ["двигатель работает" if s["foe_burning"] else "без тяги", s["foe_closing"]], c, 14)
 		else:
 			_text(Vector2(tx, ty + 19), "расчёт, не видно %.0f с, ошибка до %s" % [s["foe_age"], _km(s["foe_error"])], c, 14)
-	if s["winner"] < 0 and s["slugs_left"] > 0 and dist < s["gun_range"]:
+	if s["winner"] < 0 and s["slugs_left"] > 0 and (s["aim_missile"] or dist < s["gun_range"]):
 		# Точка упреждения: снаряд попадёт, если цель не даст тягу.
 		var aw: Vector3 = cam.global_position + s["aim"] * 1000.0
 		if not cam.is_position_behind(aw):
@@ -132,6 +136,9 @@ func _draw_fight() -> void:
 			var ac := GREEN if s["aim_ok"] and s["gun_reload"] <= 0 else Color(1, 1, 1, 0.6)
 			draw_arc(ap, 7, 0, TAU, 20, ac, 2, true)
 			draw_circle(ap, 1.5, ac)
+			if s["aim_missile"]:
+				draw_arc(ap, 13, 0, TAU, 28, ac, 2, true)
+				_text(ap + Vector2(-62, -20), "СБИТЬ РАКЕТУ", ac, 15)
 	var soon := 1e9
 	var coming := 0
 	for m in s["missiles"]:
@@ -156,10 +163,14 @@ func _draw_fight() -> void:
 		draw_rect(Rect2(size.x / 2 - w / 2 - 14, 18, w + 28, 40), Color(0.35, 0, 0, 0.7))
 		# Что делать прямо сейчас: сначала рывок, в последние секунды ловушка без тяги.
 		var tip := ""
-		if soon < 8 and s["decoys_left"] > 0:
+		if soon < 5.5:
+			tip = "РЫВОК: ПОЛНАЯ ТЯГА (Z)" if hold == 5 else "НОС ПОПЕРЁК (5) И ПОЛНАЯ ТЯГА (Z)"
+		elif soon < 9 and s["decoys_left"] > 0 and s["decoy_wait"] <= 0:
 			tip = "СНИМИТЕ ТЯГУ (X) И БРОСАЙТЕ ЛОВУШКУ (F)" if s["throttle"] > 0 else "БРОСАЙТЕ ЛОВУШКУ (F)"
-		elif soon < 20:
-			tip = "ПОЛНАЯ ТЯГА ПОПЕРЁК РАКЕТЫ (Z)"
+		elif s["aim_missile"] and s["slugs_left"] > 0 and soon > 6:
+			tip = "СБЕЙТЕ РАКЕТУ: ОГОНЬ (ЛЕВАЯ КНОПКА)" if s["aim_ok"] else "СБЕЙТЕ РАКЕТУ: НОС НА НЕЁ (4)"
+		elif soon < 9:
+			tip = "НОС ПОПЕРЁК РАКЕТЫ (5), ЖДИТЕ"
 		if tip != "":
 			var tw := f.get_string_size(tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
 			draw_rect(Rect2(size.x / 2 - tw / 2 - 12, 62, tw + 24, 32), Color(0, 0, 0, 0.6))
@@ -188,8 +199,8 @@ func _draw_fight() -> void:
 		var far := "далеко" if dist > 40000 else "хорошая" if dist < 30000 else "средняя"
 		_text(Vector2(x, y + 220), "Дальность для пуска: %s" % far, AMBER if dist > 40000 else GREEN, 15)
 	if s["slugs_left"] > 0 and s["winner"] < 0:
-		var gs := "далеко, до 30 км" if dist > s["gun_range"] else "наведите нос (4)" if not s["aim_ok"] else "цель с тягой, промах вероятен" if s["foe_burning"] else "цель не видно, радар Y" if not live else "ОГОНЬ"
-		_text(Vector2(x, y + 242), "Рельсотрон: %s" % gs, GREEN if gs == "ОГОНЬ" else AMBER, 15)
+		var gs := "по ракете, ОГОНЬ" if s["aim_missile"] and s["aim_ok"] else "по ракете, нос (4)" if s["aim_missile"] else "далеко, до 30 км" if dist > s["gun_range"] else "наведите нос (4)" if not s["aim_ok"] else "цель с тягой, промах вероятен" if s["foe_burning"] else "цель не видно, радар Y" if not live else "ОГОНЬ"
+		_text(Vector2(x, y + 242), "Рельсотрон: %s" % gs, GREEN if gs.ends_with("ОГОНЬ") else AMBER, 15)
 	_text(Vector2(x, y + 264), "Снаряды %d%s     Холодный газ %.0f %%" % [s["slugs_left"], "" if s["gun_reload"] <= 0 else " (%.0f с)" % ceilf(s["gun_reload"]), s["cold_gas"] * 100], GREEN, 15)
 	_text(Vector2(x, y + 48), "Тепло", RED if s["overheated"] else GREEN, 15)
 	_bar(Vector2(x + 90, y + 38), 200, s["heat"], RED if s["heat"] > 0.8 or s["overheated"] else AMBER)

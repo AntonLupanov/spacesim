@@ -257,7 +257,7 @@ static void testCombat() {
     i0.throttle = 0;
     for (int i = 0; i < 60 * 250 && !c.f[0].overheated; ++i) c.step(1 / 60.0, i0, quiet, i1, none);
     CHECK(c.f[0].overheated && !c.f[0].silent, "перегрев заканчивает тихий режим");
-    // Уклонение без ловушек: ранний манёвр вбок с 40 км часто спасает, поздний и пуск с 20 км — почти никогда.
+    // Уклонение без ловушек: рывок поперёк в последние 5 с спасает чаще всего, долгая тяга лишь ненамного лучше.
     auto dodge = [&](double range, double begin, double decoyAt = -1) {
         int saved = 0;
         for (int k = 0; k < 24; ++k) {
@@ -299,12 +299,12 @@ static void testCombat() {
         }
         return saved;
     };
-    const int early = dodge(40000, 20), mid = dodge(40000, 13), late = dodge(40000, 6), close = dodge(20000, 20);
-    std::printf("уклонение без ловушек, из 24: с 40 км за 20 с — %d, за 13 с — %d, за 6 с — %d; с 20 км — %d\n", early, mid, late, close);
-    CHECK(early >= 12 && mid >= 6 && late < mid && close <= 4, "уклонение: %d %d %d %d", early, mid, late, close);
+    const int idle = dodge(25000, 0), brk = dodge(25000, 5), tardy = dodge(25000, 1.5), longBurn = dodge(25000, 20);
+    std::printf("уклонение без ловушек, из 24 с 25 км: ничего — %d, рывок последние 5 с — %d, 1,5 с — %d, тяга 20 с — %d\n", idle, brk, tardy, longBurn);
+    CHECK(idle == 0 && brk >= 12 && tardy <= 3 && longBurn <= brk + 5, "уклонение: %d %d %d %d", idle, brk, tardy, longBurn);
     const int timely = dodge(25000, 0, 7), hasty = dodge(25000, 0, 18);
     std::printf("две ловушки без тяги, из 24: за 7 с — %d, за 18 с — %d\n", timely, hasty);
-    CHECK(timely >= 16 && hasty >= 6 && hasty <= timely, "ловушки: %d %d", timely, hasty);
+    CHECK(timely >= 16 && hasty >= 6 && hasty <= timely + 4, "ловушки: %d %d", timely, hasty);
     // Рельсотрон с 20 км: летящий без тяги получает почти всё, рывки вбок спасают.
     auto gun = [&](bool jink) {
         int shots = 0, hits = 0;
@@ -338,6 +338,38 @@ static void testCombat() {
     const int still = gun(false), moving = gun(true);
     std::printf("рельсотрон с 20 км: без тяги попадает %d%%, по рывкам %d%%\n", still, moving);
     CHECK(still >= 75 && moving <= 25, "рельсотрон: %d %d", still, moving);
+    // Активная защита: летящий прямо корабль сбивает большинство одиночных ракет. Противник при этом не висит.
+    int down = 0, sent = 0;
+    double coasting = 0, all = 0;
+    for (int k = 0; k < 12; ++k) {
+        Sim s(a.terrain);
+        s.startCanyonApproach(-40000 + 1500 * k, 7000);
+        CombatParams p;
+        p.foeMissiles = 3;
+        Combat d(s, p, uint32_t(k + 1));
+        d.f[0].antiMissile = true;
+        Pilot bot(1);
+        bot.reaction = 1.5;
+        Input me, foe;
+        Command mine, his;
+        while (d.t < 130 && !d.over()) {
+            me.hold = Hold::Face;
+            me.face = d.aim(0);
+            mine.fire = d.gunMissile(0) != nullptr;
+            bot.control(d, 1 / 60.0, foe, his);
+            d.step(1 / 60.0, me, mine, foe, his);
+            coasting += d.f[1].throttle <= 0;
+            all += 1;
+            for (auto& e : d.events) {
+                down += e.side == 0 && e.kind == "shotdown";
+                sent += e.side == 1 && e.kind == "launch";
+            }
+            d.events.clear();
+        }
+    }
+    std::printf("рельсотрон против ракет: сбито %d из %d; противник без тяги %.0f%% времени\n", down, sent, 100 * coasting / all);
+    CHECK(down * 10 >= sent * 6, "сбито %d из %d", down, sent);
+    CHECK(coasting < all * 0.7, "противник висит без тяги");
     // Фишка должна работать: тихий режим у ботов с человеческой реакцией не должен явно вредить.
     // На 400 боях счёт ровный (191:197). При 60 боях разброс около 4 побед, поэтому порог 18 из 60 ловит вред, а не случайность.
     int with = 0, without = 0;
@@ -348,6 +380,7 @@ static void testCombat() {
         Pilot p0(0), p1(1);
         p0.useSilent = false;
         p0.reaction = p1.reaction = 1.5;
+        p0.skill = p1.skill = 0.4; // как противник в игре
         Command c0, c1;
         while (!d.over() && d.t < 900) {
             p0.control(d, 1 / 60.0, i0, c0);

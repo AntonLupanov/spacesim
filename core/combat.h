@@ -20,6 +20,7 @@ struct CombatParams {
     int foeMissiles = -1, foeDecoys = -1; // у противника; -1 — столько же, сколько у игрока
     double missileAccelG = 25, missileDv = 2700, missileClosing = 2200; // м/с
     double missileSpread = 0.07;     // разброс запаса ракет: исход манёвра не предрешён
+    double missileBlind = 1.8;       // с до удара, когда ракета уже не успевает править курс: короткий рывок в этот миг уводит
     double seekerEngine = 80000, seekerIdle = 30000, seekerSilent = 4000;
     double seeMissileBurn = 150000, seeMissileCoast = 25000;
     double kazRange = 150;           // м, на такой дальности сбивается ракета
@@ -34,6 +35,9 @@ struct CombatParams {
     double slugSpeed = 8000, slugRange = 30000; // м/с и м
     double slugReload = 3, slugScatter = 0.0006; // с; разброс, радиан
     double slugHit = 12, slugDamage = 0.16;      // м; доля корпуса за попадание
+    double engineLoss = 0.5;                     // сколько тяги отнимает полностью разбитый двигатель
+    double slugMissileHit = 8;                   // м, ближе снаряд сбивает ракету
+    double slugVsMissile = 25000;                // м, с такой дальности рельсотрон берёт ракеты
     double slugHeat = 0.06, slugFlash = 3;       // тепло за выстрел; с, сколько выстрел выдаёт стрелка
     double gunCone = 0.05;                       // радиан, на столько ствол доворачивается сам
     double reload = 4;               // с между пусками
@@ -61,6 +65,7 @@ struct Fighter {
     double coldGas = 0; // сколько м/с холодного газа осталось
     double heat = 0, reload = 0, hull = 1;
     double damage[SYS_COUNT] = {};
+    bool antiMissile = false; // рельсотрон сам выбирает подлетающую ракету вместо корабля
     int missiles = 0, decoys = 0, kaz = 0, slugs = 0;
     double gunReload = 0, flash = 0, decoyWait = 0;
     double signature = 0; // с какой дальности нас сейчас видно, м
@@ -68,7 +73,7 @@ struct Fighter {
 struct Missile {
     int id = 0, owner = 0;
     State s;
-    double dv = 0, age = 0;
+    double dv = 0, age = 0, blind = 0;
     bool burning = false, boost = true;
     int decoy = -1;        // номер ловушки, на которую отвлеклась
     State lure;            // где эта ловушка; если она догорела, а ракета не поняла — где была бы
@@ -96,6 +101,7 @@ public:
 
     // Один общий шаг (не больше 1/30 с). Двигает оба корабля.
     void step(double dt, Input in0, const Command& c0, Input in1, const Command& c1);
+    const Missile* gunMissile(int side) const; // ракета, по которой сейчас наводится рельсотрон; nullptr — по кораблю
     Vec3 aim(int side) const;          // куда стрелять из рельсотрона, чтобы попасть в цель без тяги
     bool underFire(int side) const;    // видны ли летящие в нас снаряды
     State predicted(int side) const;   // где, по расчёту стороны, сейчас противник
@@ -124,10 +130,12 @@ public:
     double reaction = 0;     // с, с такой задержкой доходят решения: у бота нет человеческого опоздания
     bool useGun = true;
     double gunRange = 22000, gunEvery = 5; // м и с между выстрелами
-    double standoff = 30000; // м, ближе не подходит: вблизи от ракеты не уйти
+    double standoff = 14000; // м, до какой дистанции идёт в атаку
+    double gentle = 0.2;     // тяга обычного маневрирования: полная за секунды унесла бы с орбиты
+    double cruise = 400;     // м/с, быстрее не летает: унесёт от спутника
     double decoyAt = 7;      // с до удара, когда начинает сбрасывать ловушки
-    bool coastDecoy = true;  // снимает тягу на время сброса
-    double hideAt = 7;      // с до удара, когда бросает манёвр и глушит двигатель
+    double skill = 1;        // доля ракет, от которых вовремя делает рывок
+    double breakAt = 5;      // с до удара, когда начинает рывок поперёк
     double launchEvery = 40; // с между пусками
     const char* mood = "";
     bool useSilent = true, useDecoys = true, evade = true; // для проверки, что приёмы действительно помогают
@@ -138,6 +146,8 @@ private:
     void decide(const Combat& c, double dt, Input& in, Command& cmd);
     int side;
     double sinceLaunch = 30, sinceDecoy = 100, burnLeft = 0, radarLeft = 0, lost = 0, quiet = 0;
+    bool calm = false;
+    double pulse = 0, side2 = 1;
     double gunIn = 0, jink = 0, fired = 0;
     Vec3 jinkDir;
     int threat = 0; // от какой ракеты уклоняемся: сторону выбираем один раз

@@ -79,6 +79,8 @@ private:
     std::unique_ptr<sim::Combat> fight;
     sim::Pilot foe_pilot{1}, my_pilot{0};
     sim::Command order;
+    int hold_mode = 0;
+    sim::Vec3 fight_nose(); // куда держать нос в бою: цель, поперёк ракеты, против относительной скорости
     double impact_time = -1;
 
     godot::Ref<godot::ShaderMaterial> material;
