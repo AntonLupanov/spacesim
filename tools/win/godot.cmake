@@ -1,0 +1,28 @@
+# cmake -DDIR=папка [-DTEMPLATES=1] -P godot.cmake
+# Скачивает Godot 4.8 в папку проекта (и шаблон экспорта, если нужен exe). Повторно ничего не качает.
+set(URL https://github.com/godotengine/godot/releases/download/4.8-stable)
+function(fetch file hash)
+  message(STATUS "Скачиваю ${file}")
+  file(DOWNLOAD ${URL}/${file} "${DIR}/${file}" EXPECTED_HASH SHA512=${hash} STATUS st)
+  list(GET st 0 code)
+  if(NOT code EQUAL 0)
+    file(REMOVE "${DIR}/${file}")
+    message(FATAL_ERROR "Не удалось скачать ${file}: ${st}")
+  endif()
+endfunction()
+if(NOT EXISTS "${DIR}/Godot_v4.8-stable_win64.exe" OR NOT EXISTS "${DIR}/Godot_v4.8-stable_win64_console.exe")
+  fetch(Godot_v4.8-stable_win64.exe.zip 77434f7784af1cdec189904028a8ba1fe491c101d95eed480f9fe09d960eb33c06bd1115b03f5ad70a644315973b869296eb1cc9b8be45940b0acce4a0dd9b7a)
+  file(ARCHIVE_EXTRACT INPUT "${DIR}/Godot_v4.8-stable_win64.exe.zip" DESTINATION "${DIR}")
+  file(REMOVE "${DIR}/Godot_v4.8-stable_win64.exe.zip")
+endif()
+file(WRITE "${DIR}/._sc_" "") # настройки и шаблоны держим здесь же, не в профиле пользователя
+set(T "${DIR}/editor_data/export_templates/4.8.stable")
+if(TEMPLATES AND NOT EXISTS "${T}/windows_release_x86_64.exe")
+  fetch(Godot_v4.8-stable_export_templates.tpz 1a9f118018565249d83751c9278940b08c1c00bf5c02951a55741a122cefed497fe7178832ec3818b3887f7adab03b0e4f07b0526080325292d2a08679f7e307)
+  file(ARCHIVE_EXTRACT INPUT "${DIR}/Godot_v4.8-stable_export_templates.tpz" DESTINATION "${DIR}/unpacked"
+    PATTERNS templates/windows_release_x86_64.exe templates/version.txt)
+  file(MAKE_DIRECTORY "${T}")
+  file(COPY "${DIR}/unpacked/templates/" DESTINATION "${T}")
+  file(REMOVE_RECURSE "${DIR}/unpacked")
+  file(REMOVE "${DIR}/Godot_v4.8-stable_export_templates.tpz")
+endif()

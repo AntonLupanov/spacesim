@@ -39,3 +39,36 @@ if(SPACESIM_EXT)
     target_link_options(spacesim_ext PRIVATE -static -s)
   endif()
 endif()
+
+# Запуск и упаковка игры прямо из Visual Studio.
+if(SPACESIM_EXT AND CMAKE_HOST_WIN32)
+  set(GODOT_DIR "${CMAKE_SOURCE_DIR}/build/godot")
+  set(GODOT_EXE "${GODOT_DIR}/Godot_v4.8-stable_win64_console.exe")
+  set(GODOT_SCRIPT "${CMAKE_SOURCE_DIR}/tools/win/godot.cmake")
+  add_custom_command(OUTPUT "${GODOT_EXE}"
+    COMMAND ${CMAKE_COMMAND} "-DDIR=${GODOT_DIR}" -P "${GODOT_SCRIPT}" VERBATIM)
+  file(GLOB GAME_FILES CONFIGURE_DEPENDS game/*.gd game/*.tscn game/*.gdshader game/*.godot game/*.gdextension game/textures/*.png game/textures/*.import)
+  set(IMPORTED "${CMAKE_BINARY_DIR}/game_import.stamp")
+  add_custom_command(OUTPUT "${IMPORTED}"
+    COMMAND "${GODOT_EXE}" --headless --path "${CMAKE_SOURCE_DIR}/game" --import
+    COMMAND ${CMAKE_COMMAND} -E touch "${IMPORTED}"
+    DEPENDS "${GODOT_EXE}" ${GAME_FILES} spacesim_ext VERBATIM)
+  add_custom_target(game_import DEPENDS "${IMPORTED}")
+
+  # SpaceSim: выбрать в списке запуска и нажать F5.
+  configure_file(tools/win/launcher_paths.h.in "${CMAKE_BINARY_DIR}/launcher/launcher_paths.h" @ONLY)
+  add_executable(SpaceSim tools/win/launcher.cpp)
+  target_include_directories(SpaceSim PRIVATE "${CMAKE_BINARY_DIR}/launcher")
+  add_dependencies(SpaceSim game_import)
+
+  # package_game: отдельная папка с exe в dist/SpaceSim. В первый раз скачивает шаблоны Godot, 1,35 ГБ.
+  set(DIST "${CMAKE_SOURCE_DIR}/dist/SpaceSim")
+  add_custom_target(package_game
+    COMMAND ${CMAKE_COMMAND} "-DDIR=${GODOT_DIR}" -DTEMPLATES=1 -P "${GODOT_SCRIPT}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${DIST}"
+    COMMAND "${GODOT_EXE}" --headless --path "${CMAKE_SOURCE_DIR}/game" --export-release Windows "${DIST}/SpaceSim.exe"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/game/config.json" "${DIST}"
+    COMMAND ${CMAKE_COMMAND} -E echo "Готово: ${DIST}/SpaceSim.exe"
+    VERBATIM USES_TERMINAL)
+  add_dependencies(package_game game_import)
+endif()
