@@ -107,7 +107,7 @@ private:
     int nextId = 1;
     double senseIn = 0;
     bool los = true;
-    double rnd() { return std::uniform_real_distribution<double>(0, 1)(rng); }
+    double rnd() { return rng() / 4294967296.0; } // не std::uniform_real_distribution: она разная в MSVC и GCC
     void prepare(int side, Input& in, const Command& c, double dt);
     void sense(double dt);
     void moveMissiles(double dt);
