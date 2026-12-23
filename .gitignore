@@ -1,0 +1,9 @@
+build/
+game/.godot/
+game/bin/*.so
+game/bin/*.dll
+game/bin/*.lib
+game/bin/*.exp
+game/bin/*.a
+dist/
+*.log

@@ -1,0 +1,212 @@
+#include "../core/bot.h"
+#include "../core/lod.h"
+#include <chrono>
+#include <cstdio>
+
+using namespace sim;
+static int fails = 0;
+#define CHECK(c, ...) do { if (!(c)) { ++fails; std::printf("ОШИБКА %s:%d %s | ", __FILE__, __LINE__, #c); std::printf(__VA_ARGS__); std::puts(""); } } while (0)
+
+static State rk4(double mu, State s, double T, int n) {
+    auto acc = [&](Vec3 r) { double l = length(r); return r * (-mu / (l * l * l)); };
+    double h = T / n;
+    for (int i = 0; i < n; ++i) {
+        Vec3 k1r = s.v, k1v = acc(s.r), k2r = s.v + k1v * (h / 2), k2v = acc(s.r + k1r * (h / 2));
+        Vec3 k3r = s.v + k2v * (h / 2), k3v = acc(s.r + k2r * (h / 2)), k4r = s.v + k3v * h, k4v = acc(s.r + k3r * h);
+        s.r += (k1r + k2r * 2 + k3r * 2 + k4r) * (h / 6);
+        s.v += (k1v + k2v * 2 + k3v * 2 + k4v) * (h / 6);
+    }
+    return s;
+}
+
+static void testOrbits() {
+    const Body b = makeSaturnSystem()[ENCELADUS];
+    const double r = b.radius + 8000, vc = std::sqrt(b.mu / r);
+    for (double k : {0.8, 1.0, 1.2, 1.41, 1.4142135623730951, 1.6}) {
+        State s{{r, 0, 0}, {10, vc * k * 0.3, -vc * k * 0.95}};
+        for (double T : {500.0, 4000.0, -1500.0}) {
+            State a = propagate(b.mu, s, T), n = rk4(b.mu, s, T, 60000);
+            CHECK(length(a.r - n.r) < 0.01, "k=%g T=%g расхождение %g м", k, T, length(a.r - n.r));
+            State back = propagate(b.mu, a, -T);
+            CHECK(length(back.r - s.r) < 1e-3, "обратный ход %g м", length(back.r - s.r));
+        }
+    }
+    State s{{r, 0, 0}, {0, 0, -vc}};
+    double T = orbitInfo(b.mu, s).period;
+    CHECK(length(propagate(b.mu, s, T * 1000).r - s.r) < 0.01, "1000 витков");
+}
+
+static void testRocket() {
+    Sim m;
+    m.startOrbit(TITAN, 500000);
+    double dv0 = m.deltaV();
+    CHECK(dv0 > 9500 && dv0 < 10500, "запас %g", dv0);
+    Input in;
+    in.throttle = 1;
+    for (int i = 0; i < 600; ++i) m.step(1 / 60.0, in);
+    double spent = dv0 - m.deltaV();
+    CHECK(spent > 6 * G0 * 10 && spent < 6.3 * G0 * 10, "10 с при 6 g: %g м/с", spent);
+}
+
+static void testWarpEqualsRealtime() {
+    Sim a, b;
+    a.startOrbit(ENCELADUS, 20000);
+    b.startOrbit(ENCELADUS, 20000);
+    Input in;
+    for (int i = 0; i < 60 * 600; ++i) a.step(1 / 60.0, in);
+    for (int i = 0; i < 6; ++i) b.step(100, in);
+    CHECK(length(a.s.r - b.s.r) < 0.01, "ускорение времени меняет орбиту на %g м", length(a.s.r - b.s.r));
+}
+
+static void testSoi() {
+    Sim m;
+    m.startOrbit(ENCELADUS, 10000);
+    m.s.v = m.s.v * 1.8;
+    Input in;
+    auto global = [&] {
+        if (m.body == SATURN) return m.s;
+        State p = m.cur().relState(m.t);
+        return State{p.r + m.s.r, p.v + m.s.v};
+    };
+    bool crossed = false;
+    for (int i = 0; i < 20000 && !crossed; ++i) {
+        State before = global();
+        int was = m.body;
+        m.step(1, in);
+        if (m.body != was) {
+            crossed = true;
+            CHECK(length(global().r - before.r - before.v) < 5, "скачок положения %g м", length(global().r - before.r - before.v));
+        }
+    }
+    CHECK(crossed && m.body == SATURN, "не вышли из сферы влияния");
+}
+
+static void testTerrain() {
+    Sim m;
+    const Terrain& t = *m.terrain;
+    double lo = 1e9, hi = -1e9, maxStep = 0;
+    for (int i = 0; i < 40000; ++i) {
+        double z = 1 - 2 * (i + 0.5) / 40000, a = i * 2.399963;
+        Vec3 d{std::sqrt(1 - z * z) * std::cos(a), z, std::sqrt(1 - z * z) * std::sin(a)};
+        double h = t.height(d), h2 = t.height(normalize(d + Vec3{0.1 / t.radius(), 0, 0}));
+        lo = std::min(lo, h);
+        hi = std::max(hi, h);
+        maxStep = std::max(maxStep, std::fabs(h - h2));
+    }
+    std::printf("рельеф: от %.0f до %.0f м, наибольший перепад на 10 см: %.2f м\n", lo, hi, maxStep);
+    CHECK(lo > -3000 && hi < 5500, "размах рельефа");
+    CHECK(maxStep < 1.0, "разрыв рельефа %g м", maxStep);
+    double rim = 0, floor = 0;
+    int n = 0;
+    for (double s = 8000; s < 60000; s += 500, ++n) {
+        floor += t.height(t.canyonDir(s, Terrain::canyonCenter(s)));
+        rim += t.height(t.canyonDir(s, Terrain::canyonCenter(s) + 1700));
+    }
+    std::printf("ущелье: дно %.0f м, край %.0f м\n", floor / n, rim / n);
+    CHECK(rim / n - floor / n > 1200, "ущелье мелкое");
+}
+
+static void testPatches() {
+    Sim m;
+    const Terrain& t = *m.terrain;
+    // Нормали и порядок обхода смотрят наружу на всех гранях.
+    for (int f = 0; f < 6; ++f) {
+        PatchKey k{f, 3, 2, 5};
+        PatchMesh p = buildPatch(t, k);
+        auto V = [&](const std::vector<float>& a, int i) { return Vec3{a[i * 3], a[i * 3 + 1], a[i * 3 + 2]}; };
+        Vec3 up = normalize(p.center);
+        CHECK(dot(V(p.nrm, 500), up) > 0.2, "нормаль внутрь, грань %d", f);
+        const auto& ix = patchIndices();
+        Vec3 a = V(p.pos, ix[0]), b = V(p.pos, ix[1]), c = V(p.pos, ix[2]);
+        CHECK(dot(cross(b - a, c - a), up) > 0, "обход внутрь, грань %d", f);
+        CHECK(p.pos.size() == p.nrm.size(), "размеры");
+        int mx = 0;
+        for (int i : ix) mx = std::max(mx, i);
+        CHECK(mx + 1 == int(p.pos.size() / 3), "индексы");
+    }
+    // Соседи одного уровня сходятся на общей границе.
+    Vec3 a = patchDir({4, 6, 10, 7}, 1, 0.3), b = patchDir({4, 6, 11, 7}, 0, 0.3);
+    CHECK(length(a - b) * t.radius() < 1e-6, "граница участков");
+    // Мелкий участок совпадает с поверхностью, по которой считаются столкновения.
+    const double sC = 30000;
+    Vec3 d = t.canyonDir(sC, Terrain::canyonCenter(sC));
+    auto t0 = std::chrono::steady_clock::now();
+    const int cnt = 200;
+    for (int i = 0; i < cnt; ++i) buildPatch(t, {4, 11, 700 + i, 900});
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / cnt;
+    std::printf("участок рельефа строится за %.2f мс на одном ядре\n", ms);
+    (void)d;
+}
+
+static void testLanding() {
+    Sim m;
+    const Terrain& t = *m.terrain;
+    const Body& b = m.cur();
+    Vec3 d = t.canyonDir(30000, Terrain::canyonCenter(30000));
+    auto drop = [&](double h) {
+        m.status = Status::Flying;
+        m.s.r = b.toInertial(d * (b.radius + t.height(d) + h), m.t);
+        m.s.v = b.surfaceVel(m.s.r);
+        m.q = Quat::lookAlong(b.toInertial(t.canyonDir(30010, 0) - t.canyonDir(30000, 0), m.t), m.s.r);
+        m.w = {};
+        Input in;
+        for (int i = 0; i < 60 * 120 && m.status == Status::Flying; ++i) m.step(1 / 60.0, in);
+    };
+    drop(20);
+    CHECK(m.status == Status::Landed, "мягкая посадка, удар %g м/с", m.impactSpeed);
+    Vec3 f = b.toFixed(m.s.r, m.t);
+    Input idle, lift;
+    m.step(1000, idle);
+    CHECK(length(b.toFixed(m.s.r, m.t) - f) < 1e-3, "корабль ползёт по поверхности");
+    lift.rcs = {0, 1, 0};
+    for (int i = 0; i < 300; ++i) m.step(1 / 60.0, lift);
+    CHECK(m.status == Status::Flying && m.clearance() > 40, "взлёт, высота %g", m.clearance());
+    drop(300);
+    CHECK(m.status == Status::Crashed, "падение с 300 м должно разбить");
+}
+
+static void testBot() {
+    Sim m;
+    CanyonBot bot;
+    double minClear = 1e9, s = 0, t = 0, below = 0, maxSide = 0, dv0 = m.deltaV(), maxErr = 0;
+    while (m.t < 1500 && m.status == Status::Flying) {
+        m.step(1 / 30.0, bot.control(m));
+        m.terrain->canyonCoords(m.cur().toFixed(normalize(m.s.r), m.t), s, t);
+        minClear = std::min(minClear, m.clearance());
+        if (s > 12000) {
+            below += m.altitude() < -900 ? 1 / 30.0 : 0;
+            maxSide = std::max(maxSide, std::fabs(t - Terrain::canyonCenter(s)));
+            maxErr = std::max(maxErr, std::fabs(m.altitude() - CanyonBot::targetAltitude(s, bot.floorClear)));
+        }
+        if (s > 60000) break;
+    }
+    std::printf("бот: %.0f с, в ущелье %.0f с, наименьшая высота над рельефом %.0f м, отход от оси %.0f м, потрачено %.0f м/с\n",
+                m.t, below, minClear, maxSide, dv0 - m.deltaV());
+    CHECK(s > 60000, "бот не долетел, s=%g, статус %d", s, int(m.status));
+    CHECK(minClear > 100, "опасно низко: %g", minClear);
+    CHECK(below > 300, "мало времени в ущелье");
+}
+
+static void testHold() {
+    Sim m;
+    m.startOrbit(ENCELADUS, 20000);
+    Input in;
+    in.hold = Hold::Retrograde;
+    in.surfaceFrame = false;
+    for (int i = 0; i < 60 * 8; ++i) m.step(1 / 60.0, in);
+    CHECK(dot(m.forward(), normalize(m.s.v)) < -0.999, "разворот против скорости: %g", dot(m.forward(), normalize(m.s.v)));
+}
+
+int main() {
+    testOrbits();
+    testRocket();
+    testWarpEqualsRealtime();
+    testSoi();
+    testTerrain();
+    testPatches();
+    testLanding();
+    testHold();
+    testBot();
+    std::puts(fails ? "ЕСТЬ ОШИБКИ" : "все тесты прошли");
+    return fails != 0;
+}

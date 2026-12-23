@@ -1,0 +1,15 @@
+{
+  "ship": {
+    "dry_mass": 41000,
+    "propellant": 9000,
+    "exhaust_velocity": 50000,
+    "main_accel_g": 6.0,
+    "rcs_accel_g": 0.6,
+    "max_turn_rate": 1.2,
+    "turn_accel": 2.5,
+    "land_max_vertical": 6.0,
+    "land_max_horizontal": 3.0
+  },
+  "start": { "distance_to_canyon": 40000, "altitude": 8000 },
+  "view": { "fov": 70, "terrain_detail": 2.2, "shadow_distance": 12000, "vsync": true }
+}
