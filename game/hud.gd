@@ -19,7 +19,7 @@ const HELP_FIGHT := """Бой: собьёте противника раньше,
 Двигатель выдаёт вас за 250 км, но путь непредсказуем. В тихом режиме вас видно
 только с 15 км, но путь легко рассчитать, а тепло копится. Горы закрывают обзор.
 Уклонение: полная тяга поперёк ракеты, как только до неё 20 с; позже 10 с не поможет.
-Пробел — ракета, F — ловушка (лучше без тяги), G — тихий режим, Y — радар
+Пробел — ракета, F — ловушка (без тяги, за 8–4 с до удара), G — тихий режим, Y — радар
 4 — нос на противника, M — бой / свободный полёт, B — бот вместо вас
 
 """
@@ -129,8 +129,9 @@ func _draw_fight() -> void:
 		var tgo: float = m["tgo"]
 		var mc := GREEN if m["mine"] else RED
 		if not m["mine"]:
-			coming += 1
-			if tgo > 0: soon = minf(soon, tgo)
+			mc = Color(RED, 0.4) if m["fooled"] else RED # обманутая ракета больше не цель
+			if not m["fooled"]: coming += 1
+			if tgo > 0 and not m["fooled"]: soon = minf(soon, tgo)
 		if at[1]:
 			draw_polyline(PackedVector2Array([p + Vector2(0, -9), p + Vector2(8, 6), p + Vector2(-8, 6), p + Vector2(0, -9)]), mc, 2, true)
 		elif not m["mine"]:
@@ -142,12 +143,22 @@ func _draw_fight() -> void:
 		var f := get_theme_default_font()
 		var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
 		draw_rect(Rect2(size.x / 2 - w / 2 - 14, 18, w + 28, 40), Color(0.35, 0, 0, 0.7))
+		# Что делать прямо сейчас: сначала рывок, в последние секунды ловушка без тяги.
+		var tip := ""
+		if soon < 8 and s["decoys_left"] > 0:
+			tip = "СНИМИТЕ ТЯГУ (X) И БРОСАЙТЕ ЛОВУШКУ (F)" if s["throttle"] > 0 else "БРОСАЙТЕ ЛОВУШКУ (F)"
+		elif soon < 20:
+			tip = "ПОЛНАЯ ТЯГА ПОПЕРЁК РАКЕТЫ (Z)"
+		if tip != "":
+			var tw := f.get_string_size(tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
+			draw_rect(Rect2(size.x / 2 - tw / 2 - 12, 62, tw + 24, 32), Color(0, 0, 0, 0.6))
+			_text(Vector2(size.x / 2 - tw / 2, 85), tip, AMBER, 20)
 		_text(Vector2(size.x / 2 - w / 2, 46), t, RED if soon > 20 or Time.get_ticks_msec() % 400 < 250 else Color.WHITE, 24)
 
 	# Свой корабль
 	var x := size.x - 342
-	var y := size.y - 258
-	draw_rect(Rect2(x, y, 328, 244), Color(0, 0, 0, 0.5))
+	var y := size.y - 280
+	draw_rect(Rect2(x, y, 328, 266), Color(0, 0, 0, 0.5))
 	x += 14
 	y += 26
 	var see: float = s["signature"]
@@ -155,6 +166,9 @@ func _draw_fight() -> void:
 	_text(Vector2(x, y), "%s, видно с %s" % [mode, _km(see)], GREEN if s["silent"] else AMBER, 17)
 	var shown: bool = see > dist
 	_text(Vector2(x, y + 22), "Противник, вероятно, вас видит" if shown else "Для противника вы скрыты", RED if shown else GREEN, 15)
+	if s["missiles_left"] > 0 and s["winner"] < 0:
+		var far := "далеко" if dist > 40000 else "хорошая" if dist < 30000 else "средняя"
+		_text(Vector2(x, y + 220), "Дальность для пуска: %s" % far, AMBER if dist > 40000 else GREEN, 15)
 	_text(Vector2(x, y + 48), "Тепло", RED if s["overheated"] else GREEN, 15)
 	_bar(Vector2(x + 90, y + 38), 200, s["heat"], RED if s["heat"] > 0.8 or s["overheated"] else AMBER)
 	_text(Vector2(x, y + 70), "Корпус", GREEN, 15)

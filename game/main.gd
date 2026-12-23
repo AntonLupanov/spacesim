@@ -443,6 +443,8 @@ func _event(e: Dictionary) -> void:
 		"lost": if me: hud.say("Противник потерян", hud.AMBER)
 		"launch": hud.say("Ракета пошла, осталось %d" % v if me else "Противник пустил ракету", hud.GREEN if me else hud.RED)
 		"decoy": hud.say("Ловушка, осталось %d" % v if me else "Противник выпустил ловушку", hud.GREEN if me else hud.AMBER)
+		"fooled": if me: hud.say("Ракета пошла на ловушку", hud.GREEN)
+		"resisted": if me: hud.say("Ловушка не сработала: мешает работающий двигатель" if v > 0 else "Ловушка не сработала, бросайте ещё", hud.RED)
 		"decoyed":
 			hud.say("Наша ракета ушла на ловушку" if me else "Ракета противника ушла на ловушку", hud.AMBER if me else hud.GREEN)
 			fview.flash(pos, 150, 0.8, Color(1, 0.7, 0.4))

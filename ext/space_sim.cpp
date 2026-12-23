@@ -78,6 +78,12 @@ void SpaceSim::combat_start(const Dictionary& c, int seed) {
     num("seeker_silent", p.seekerSilent);
     num("kaz_range", p.kazRange);
     num("debris", p.debris);
+    num("decoy_time", p.decoyTime);
+    num("decoy_coast", p.decoyCoast);
+    num("decoy_thrust", p.decoyThrust);
+    num("decoy_regain", p.decoyRegain);
+    cnt("enemy_missiles", p.foeMissiles);
+    cnt("enemy_decoys", p.foeDecoys);
     cnt("missiles", p.missiles);
     cnt("decoys", p.decoys);
     cnt("kaz", p.kaz);
@@ -149,6 +155,7 @@ Dictionary SpaceSim::combat_state() {
         x["burning"] = m.burning;
         const Vec3 r = (m.owner == 0 ? p.r : world.s.r) - m.s.r, v = (m.owner == 0 ? p.v : world.s.v) - m.s.v;
         const double cl = -sim::dot(v, sim::normalize(r));
+        x["fooled"] = m.owner == 1 && m.decoy >= 0;
         x["tgo"] = cl > 50 ? sim::length(r) / cl : -1.0;
         ms.push_back(x);
     }

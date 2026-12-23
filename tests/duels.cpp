@@ -1,6 +1,6 @@
 // Дуэли двух автоматов: длительность и исход при текущих числах. Запуск: duels [сколько] [ключи]
 // Ключи: v — подробно; s, d, e — первый пилот не умеет тихий режим, ловушки, уклонение;
-// Третье и четвёртое числа: за сколько секунд до удара боты глушат двигатель и ближе скольких км не подходят; пятое — запас скорости ракеты, м/с.
+// Третье и четвёртое числа: за сколько секунд до удара боты глушат двигатель и ближе скольких км не подходят; пятое — запас скорости ракеты, м/с; шестое и седьмое — ракеты и ловушки второго.
 // i — первый ничего не делает, h — реагирует с опозданием 1,5 с, как человек, H — второй так же.
 #include "../core/combat.h"
 #include <cstdio>
@@ -15,12 +15,16 @@ int main(int argc, char** argv) {
     int win[3] = {}, unfinished = 0;
     std::map<std::string, int> all;
     double sum = 0, lo = 1e9, hi = 0, silent = 0, live = 0, total = 0;
+    int fate[2][7][3] = {};
+    double from[2] = {};
     auto terrain = Sim().terrain;
     for (int k = 0; k < n; ++k) {
         Sim a(terrain);
         a.startCanyonApproach(-40000 + 1500 * (k % 9), 5000 + 400 * (k % 7));
         CombatParams par;
         if (argc > 5) par.missileDv = std::atof(argv[5]);
+        if (argc > 6) par.foeMissiles = std::atoi(argv[6]);
+        if (argc > 7) par.foeDecoys = std::atoi(argv[7]);
         Combat c(a, par, uint32_t(k + 1));
         Pilot p0(0), p1(1);
         p0.useSilent = !has('s');
@@ -28,7 +32,8 @@ int main(int argc, char** argv) {
         p0.evade = !has('e');
         if (has('h')) p0.reaction = 1.5;
         if (has('H')) p1.reaction = 1.5;
-        if (argc > 3) p0.hideAt = p1.hideAt = std::atof(argv[3]);
+        if (has('b')) { p0.decoyAt = 18; p0.coastDecoy = false; p0.hideAt = 0; } // бросает ловушки сразу по тревоге и под тягой
+        if (argc > 3 && !has('b')) p0.hideAt = p1.hideAt = std::atof(argv[3]);
         if (argc > 4) p0.standoff = p1.standoff = std::atof(argv[4]) * 1000;
         Input i0, i1;
         Command c0, c1;
@@ -41,6 +46,10 @@ int main(int argc, char** argv) {
             silent += c.f[0].silent + c.f[1].silent;
             live += c.f[0].track.live + c.f[1].track.live;
             for (auto& e : c.events) {
+                // Судьба ракет по дальности пуска: пока в воздухе не больше одной ракеты стороны, исход относится к ней.
+                if (e.kind == "launch") { from[e.side] = length(a.s.r - c.enemy.s.r); }
+                int own = e.kind == "debris" || e.kind == "direct" ? 1 - e.side : e.kind == "miss" || e.kind == "ground" || e.kind == "decoyed" ? e.side : -1;
+                if (own >= 0) { int b = std::min(6, int(from[own] / 10000)); ++fate[own][b][e.kind == "debris" || e.kind == "direct" ? 0 : e.kind == "decoyed" ? 1 : 2]; }
                 ++all[e.kind];
                 if (verbose) std::printf("%6.1f  %d %-9s %.0f  (дист %.1f км, высоты %.1f/%.1f, скорость %.0f/%.0f)\n", e.t, e.side, e.kind.c_str(), e.value,
                                          length(a.s.r - c.enemy.s.r) / 1000, a.clearance() / 1000, c.enemy.clearance() / 1000, length(a.surfVel()), length(c.enemy.surfVel()));
@@ -56,4 +65,8 @@ int main(int argc, char** argv) {
                 win[0], win[1], win[2], unfinished, sum / n, lo, hi, 100 * silent / total, 100 * live / total);
     for (auto& p : all) std::printf("  %s %.1f", p.first.c_str(), double(p.second) / n);
     std::puts(" (в среднем на бой)");
+    for (int s = 0; s < 2; ++s)
+        for (int b = 0; b < 7; ++b)
+            if (int all = fate[s][b][0] + fate[s][b][1] + fate[s][b][2])
+                std::printf("  пуски %s с %d-%d км: попали %d, на ловушку %d, мимо %d (%.0f%%)\n", s ? "второго" : "первого", b * 10, b * 10 + 10, fate[s][b][0], fate[s][b][1], fate[s][b][2], 100.0 * fate[s][b][0] / all);
 }

@@ -16,6 +16,7 @@ struct CombatParams {
     double coolTime = 60;            // с на полное остывание
     double coldGasG = 0.25;          // маневровые в тихом режиме
     int missiles = 8, decoys = 8, kaz = 4;
+    int foeMissiles = -1, foeDecoys = -1; // у противника; -1 — столько же, сколько у игрока
     double missileAccelG = 25, missileDv = 2700, missileClosing = 2200; // м/с
     double missileSpread = 0.07;     // разброс запаса ракет: исход манёвра не предрешён
     double seekerEngine = 80000, seekerIdle = 30000, seekerSilent = 1500;
@@ -23,7 +24,8 @@ struct CombatParams {
     double kazRange = 150;           // м, на такой дальности сбивается ракета
     double fuse = 60;                // м, ближе ракета поражает корабль без КАЗ
     double decoyTime = 8;            // с горения ловушки
-    double decoyCoast = 0.7, decoyThrust = 0.25; // шанс увести ракету без тяги и с тягой
+    double decoyCoast = 0.7, decoyThrust = 0.35; // шанс увести ракету без тяги и с тягой
+    double decoyRegain = 0.4;        // шанс, что ракета снова найдёт корабль, когда ловушка догорит раньше времени
     double debris = 0.35;            // урон обломками при сближении 2 км/с, растёт как квадрат скорости
     double reload = 4;               // с между пусками
     double escapeRange = 200000;     // м, дальше бой окончен
@@ -58,6 +60,7 @@ struct Missile {
     double dv = 0, age = 0;
     bool burning = false, boost = true;
     int decoy = -1;        // номер ловушки, на которую отвлеклась
+    State lure;            // где эта ловушка; если она догорела, а ракета не поняла — где была бы
     bool seen[2] = {};     // видят ли её стороны
     bool guided = false;   // есть ли сейчас цель
     double tgo = 1e9, closing = 0;
@@ -104,6 +107,8 @@ public:
     void control(const Combat& c, double dt, Input& in, Command& cmd);
     double reaction = 0;     // с, с такой задержкой доходят решения: у бота нет человеческого опоздания
     double standoff = 30000; // м, ближе не подходит: вблизи от ракеты не уйти
+    double decoyAt = 7;      // с до удара, когда начинает сбрасывать ловушки
+    bool coastDecoy = true;  // снимает тягу на время сброса
     double hideAt = 13;      // с до удара, когда бросает манёвр и глушит двигатель
     double launchEvery = 40; // с между пусками
     const char* mood = "";

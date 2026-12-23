@@ -11,8 +11,8 @@ Combat::Combat(Sim& player, const CombatParams& p, uint32_t seed) : par(p), enem
     f[0].ship = &player;
     f[1].ship = &enemy;
     for (int i = 0; i < 2; ++i) {
-        f[i].missiles = p.missiles;
-        f[i].decoys = p.decoys;
+        f[i].missiles = i && p.foeMissiles >= 0 ? p.foeMissiles : p.missiles;
+        f[i].decoys = i && p.foeDecoys >= 0 ? p.foeDecoys : p.decoys;
         f[i].kaz = p.kaz;
         f[i].signature = p.seeIdle;
     }
@@ -99,8 +99,17 @@ void Combat::prepare(int side, Input& in, const Command& c, double dt) {
         decoys.push_back(d);
         say(side, "decoy", a.decoys, d.s.r);
         const double chance = a.throttle > 0.05 ? par.decoyThrust : par.decoyCoast; // ловушка не ускоряется: цель с тягой от неё отличить легко
+        int seen = 0, fooled = 0;
         for (Missile& m : missiles)
-            if (m.owner != side && m.decoy < 0 && length(m.s.r - d.s.r) < par.seekerEngine && rnd() < chance) m.decoy = d.id;
+            if (m.owner != side && m.decoy < 0 && length(m.s.r - d.s.r) < par.seekerEngine) {
+                ++seen;
+                if (rnd() < chance) {
+                    m.decoy = d.id;
+                    m.lure = d.s;
+                    ++fooled;
+                }
+            }
+        if (seen) say(side, fooled ? "fooled" : "resisted", a.throttle > 0.05, d.s.r);
     }
     if (c.launch && a.missiles > 0 && a.reload <= 0 && a.alive && a.damage[SYS_LAUNCHER] < 0.8 && a.track.known) {
         --a.missiles;
@@ -191,7 +200,9 @@ void Combat::moveMissiles(double dt) {
         if (m.decoy >= 0) {
             const Decoy* d = nullptr;
             for (auto& x : decoys) if (x.id == m.decoy) d = &x;
-            if (d) target = d->s; else m.decoy = -1;
+            if (d) m.lure = d->s;
+            else m.lure = propagate(mu, m.lure, dt);
+            target = m.lure;
         }
         const Vec3 r = target.r - m.s.r, v = target.v - m.s.v;
         const double dist = length(r);
@@ -261,6 +272,10 @@ void Combat::step(double dt, Input in0, const Command& c0, Input in1, const Comm
         d.s = propagate(enemy.bodies[ENCELADUS].mu, d.s, dt);
         d.left -= dt;
     }
+    for (const Decoy& d : decoys)
+        if (d.left <= 0)
+            for (Missile& m : missiles)
+                if (m.decoy == d.id && rnd() < par.decoyRegain) m.decoy = -1;
     decoys.erase(std::remove_if(decoys.begin(), decoys.end(), [](const Decoy& d) { return d.left <= 0; }), decoys.end());
     senseIn -= dt;
     if (senseIn <= 0) {
@@ -343,7 +358,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         }
         lat = normalize(flat) * (brake ? -1.0 : 1.0) + up * (ahead < 2500 ? 0.7 : vv > 150 ? -0.5 : 0.0) + los * 0.4; // вбок и от ракеты: слабее удар обломков
         want = normalize(lat);
-        if (tg < 7 && tg > 0.8 && useDecoys && me.decoys > 0 && sinceDecoy > 2.2) {
+        if (tg < decoyAt && tg > 0.8 && useDecoys && me.decoys > 0 && sinceDecoy > 2.2) {
             cmd.decoy = true;
             sinceDecoy = 0;
         }
@@ -353,7 +368,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             slide = want;
             want = {};
         }
-        if (sinceDecoy < 1.2) want = {}; // без тяги нас труднее отличить от ловушки
+        if (coastDecoy && sinceDecoy < 1.2) want = {}; // без тяги нас труднее отличить от ловушки
     } else {
         const bool good = me.track.known && me.track.error < 2500;
         const double speed = length(vs), alt = clampd((3500 - clear) / 4000, -1, 1);

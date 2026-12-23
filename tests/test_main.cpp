@@ -258,7 +258,7 @@ static void testCombat() {
     for (int i = 0; i < 60 * 250 && !c.f[0].overheated; ++i) c.step(1 / 60.0, i0, quiet, i1, none);
     CHECK(c.f[0].overheated && !c.f[0].silent, "перегрев заканчивает тихий режим");
     // Уклонение без ловушек: ранний манёвр вбок с 40 км часто спасает, поздний и пуск с 20 км — почти никогда.
-    auto dodge = [&](double range, double begin) {
+    auto dodge = [&](double range, double begin, double decoyAt = -1) {
         int saved = 0;
         for (int k = 0; k < 24; ++k) {
             Sim s(a.terrain);
@@ -272,6 +272,7 @@ static void testCombat() {
             d.enemy.s.v = s.s.v + normalize(s.s.r - d.enemy.s.r) * 400; // в бою корабли обычно сближаются
             Input me, foe;
             Command none, fire;
+            int left = 2; // ловушки бросаем парой, без тяги
             fire.launch = true;
             bool hit = false;
             while (d.t < 150 && (d.t < 2 || !d.missiles.empty())) {
@@ -283,7 +284,13 @@ static void testCombat() {
                     me.face = normalize(up - l * dot(up, l));
                     if (cl > 50 && length(r) / cl < begin && dot(s.forward(), me.face) > 0.9) me.throttle = 1;
                 }
-                d.step(1 / 60.0, me, none, foe, fire);
+                Command my = none;
+                if (!d.missiles.empty() && !d.missiles[0].boost && left > 0) {
+                    const Vec3 r = s.s.r - d.missiles[0].s.r;
+                    const double cl = dot(d.missiles[0].s.v - s.s.v, normalize(r));
+                    if (cl > 50 && length(r) / cl < decoyAt) { my.decoy = true; --left; }
+                }
+                d.step(1 / 60.0, me, my, foe, fire);
                 fire.launch = false;
                 for (auto& e : d.events) hit |= e.side == 0 && (e.kind == "debris" || e.kind == "direct");
                 d.events.clear();
@@ -295,6 +302,9 @@ static void testCombat() {
     const int early = dodge(40000, 20), mid = dodge(40000, 13), late = dodge(40000, 6), close = dodge(20000, 20);
     std::printf("уклонение без ловушек, из 24: с 40 км за 20 с — %d, за 13 с — %d, за 6 с — %d; с 20 км — %d\n", early, mid, late, close);
     CHECK(early >= 12 && mid >= 6 && late < mid && close <= 4, "уклонение: %d %d %d %d", early, mid, late, close);
+    const int timely = dodge(25000, 0, 7), hasty = dodge(25000, 0, 18);
+    std::printf("две ловушки без тяги, из 24: за 7 с — %d, за 18 с — %d\n", timely, hasty);
+    CHECK(timely >= 16 && hasty >= 6 && hasty <= timely, "ловушки: %d %d", timely, hasty);
     // Фишка должна работать: пилот, который не умеет прятаться, проигрывает чаще.
     int with = 0, without = 0;
     for (int k = 0; k < 30; ++k) {
