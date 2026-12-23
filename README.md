@@ -12,11 +12,11 @@
 
 ## Сборка в Windows
 
-1. Visual Studio 2022 с C++ и CMake, Godot 4.8 (обычная сборка).
+1. Visual Studio 2022 или новее с компонентом «Разработка классических приложений на C++», Godot 4.8 (обычная сборка).
 2. Открыть папку в Visual Studio, выбрать пресет «x64 Release», собрать всё. `spacesim.dll` появится в `game/bin`.
 3. Открыть `game/project.godot` в Godot и нажать F5.
 
-Тесты: запустить `simtests` или `ctest -C Release` в папке сборки.
+Тесты: запустить `simtests` или `ctest` в папке сборки.
 
 ## Проверка без игрока (Linux)
 

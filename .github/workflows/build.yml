@@ -10,14 +10,23 @@ env:
   GODOT: https://github.com/godotengine/godot/releases/download/4.8-stable
 jobs:
   windows-dll:
-    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025-vs2026]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - run: cmake --preset x64-release
-      - run: cmake --build --preset x64-release --parallel
-      - run: ctest --test-dir build/x64 -C Release --output-on-failure
+      - name: Сборка и тесты
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cmake --preset x64-release || exit /b 1
+          cmake --build --preset x64-release || exit /b 1
+          ctest --test-dir build/win-x64 --output-on-failure || exit /b 1
       - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows-2022'
         with:
           name: dll
           path: game/bin/spacesim.dll
