@@ -80,6 +80,7 @@ void SpaceSim::combat_start(const Dictionary& c, int seed) {
     num("seeker_idle", p.seekerIdle);
     num("seeker_silent", p.seekerSilent);
     num("cold_gas_dv", p.coldGasDv);
+    num("cold_gas_refill", p.coldGasRefill);
     num("decoy_reload", p.decoyReload);
     num("slug_speed", p.slugSpeed);
     num("slug_range", p.slugRange);
@@ -166,6 +167,12 @@ Dictionary SpaceSim::combat_state() {
     d["rounds_left"] = me.rounds;
     d["charge"] = me.charge;
     d["drained"] = me.drained;
+    // Что противник знает о нас. seen: 0 — не видит, 1 — видит сам, 2 — видит радаром.
+    d["painted"] = me.painted;
+    d["seen"] = foe.track.live ? (foe.track.byRadar ? 2 : 1) : 0;
+    d["seen_age"] = c.t - foe.track.seen;
+    d["seen_off"] = sim::length(c.predicted(1).r - world.s.r); // насколько его расчёт расходится с нашим местом
+    d["seeker_silent"] = c.par.seekerSilent;
     const Vec3 lead = c.aim(0, order.weapon, order.atMissile);
     d["aim"] = gv(b.toFixed(lead, world.t));
     const sim::Missile* inc = c.incoming(0);

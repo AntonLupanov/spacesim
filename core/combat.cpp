@@ -115,6 +115,11 @@ void Combat::prepare(int side, Input& in, const Command& c, double dt) {
         in.rcs = a.coldGas > 0 ? in.rcs * std::min(1.0, par.coldGasG / a.ship->ship.rcsAccelG) : Vec3{};
         a.coldGas -= length(in.rcs) * a.ship->ship.rcsAccelG * G0 * dt;
     } else {
+        const double fill = std::min(par.coldGasRefill * dt, par.coldGasDv - a.coldGas);
+        if (fill > 0 && a.ship->propellant > 0) {
+            a.coldGas += fill;
+            a.ship->propellant = std::max(0.0, a.ship->propellant - a.ship->mass() * fill / a.ship->ship.exhaust);
+        }
         a.heat = std::max(0.0, a.heat - dt / par.coolTime * (1 - 0.7 * a.damage[SYS_RADIATOR]));
     }
     in.throttle *= 1 - par.engineLoss * a.damage[SYS_ENGINE];
@@ -252,6 +257,10 @@ void Combat::sense(double dt) {
         Track& k = a.track;
         const double q = 1 - 0.8 * a.damage[SYS_SENSOR];
         const bool see = los && a.alive && (dist < b.signature * q || (a.radar && dist < par.radarRange * q));
+        const bool painted = los && b.radar && b.alive && dist < par.radarRange;
+        if (painted && !a.painted) say(i, "painted", dist, a.ship->s.r);
+        a.painted = painted;
+        k.byRadar = see && dist >= b.signature * q;
         if (see) {
             if (!k.told) say(i, "contact", dist, b.ship->s.r);
             k.told = true;
@@ -541,7 +550,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
     } else {
         const bool good = me.track.known && me.track.error < 2500;
         const double speed = length(vs), alt = clampd((3500 - clear) / 4000, -1, 1);
-        if (good && dist < 60000 && dist > 3000 && sinceLaunch > launchEvery && me.missiles > 0) {
+        if (good && dist < launchRange && dist > 3000 && sinceLaunch > launchEvery && me.missiles > 0) {
             mood = "пуск";
             cmd.launch = true;
             sinceLaunch = 0;
@@ -552,7 +561,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         if (burnLeft > 0) {
             want = burnDir;
             calm = sinceLaunch > 3;
-        } else if (speed > cruise + 20) {
+        } else if (speed > cruise + (chase ? 250 : 20)) {
             mood = "торможение";
             want = -normalize(vs);
         } else if (clear > 9000 && vv > -30) {
@@ -570,9 +579,14 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             burnDir = flat * ahead2 + flank * 0.8 + up * alt;
             const Vec3 vflat = vs - up * vv;
             if (length(vflat) > cruise * 0.8) burnDir = burnDir - vflat * (1.5 / cruise); // гасим набранное
+            if (chase) { // нужная скорость относительно цели: к ней, тем медленнее, чем ближе
+                const Vec3 rel = s.s.v - foe.v;
+                const Vec3 need = dir * clampd((dist - standoff) / 25, -200, cruise) - rel;
+                burnDir = need - up * dot(need, up) + (flank * 0.3 + up * alt) * std::max(60.0, length(need) * 0.5);
+            }
             burnDir = normalize(burnDir);
-            burnLeft = 9;
-            pulse = 2 + 2 * std::fabs(std::sin(c.t * 3));
+            burnLeft = burnTime;
+            pulse = pause + 2 + 2 * std::fabs(std::sin(c.t * 3));
             want = burnDir;
         } else {
             mood = "дрейф";
@@ -598,8 +612,11 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         --left;
         sinceLaunch = 0;
     }
+    if (radarShot)
+        for (auto& m : c.missiles)
+            if (m.owner == side && m.decoy < 0) radarLeft = std::max(radarLeft, 0.5);
     cmd.radar = radarLeft > 0;
-    cmd.silent = useSilent && length(want) < 0.1 && !cmd.radar && (!th || hide) && me.heat < 0.9;
+    cmd.silent = useSilent && !me.painted && length(want) < 0.1 && !cmd.radar && (!th || hide) && me.heat < 0.9;
     if (length(want) > 0.1) {
         in.hold = Hold::Face;
         in.face = want;

@@ -41,7 +41,7 @@ static void testRocket() {
     Sim m;
     m.startOrbit(TITAN, 500000);
     double dv0 = m.deltaV();
-    CHECK(dv0 > 9500 && dv0 < 10500, "запас %g", dv0);
+    CHECK(dv0 > 19000 && dv0 < 21000, "запас %g", dv0);
     Input in;
     in.throttle = 1;
     for (int i = 0; i < 600; ++i) m.step(1 / 60.0, in);

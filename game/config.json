@@ -2,7 +2,7 @@
   "ship": {
     "dry_mass": 41000,
     "propellant": 9000,
-    "exhaust_velocity": 50000,
+    "exhaust_velocity": 100000,
     "main_accel_g": 6.0,
     "rcs_accel_g": 0.6,
     "max_turn_rate": 1.2,
@@ -14,7 +14,7 @@
   "combat": {
     "enemy_reaction": 1.5, "enemy_launch_every": 40, "enemy_missiles": 6, "enemy_decoys": 4, "enemy_skill": 0.3, "enemy_laser": 0.3, "enemy_salvo": 1, "enemy_weave": 0.6, "enemy_gun_every": 12, "enemy_gun_range": 35000, "enemy_cannon_range": 7000, "enemy_standoff": 6000, "enemy_throttle": 0.2,
     "see_engine": 250000, "see_idle": 90000, "see_silent": 15000, "see_radar": 300000, "radar_range": 120000,
-    "silent_time": 240, "cool_time": 60, "cold_gas_g": 0.25, "cold_gas_dv": 60,
+    "silent_time": 240, "cool_time": 60, "cold_gas_g": 0.25, "cold_gas_dv": 150, "cold_gas_refill": 3,
     "missiles": 8, "decoys": 8, "kaz": 4,
     "missile_accel_g": 25, "missile_delta_v": 2700, "missile_spread": 0.07, "missile_blind": 1.8, "engine_loss": 0.5, "missile_closing": 2200,
     "seeker_engine": 80000, "seeker_idle": 30000, "seeker_silent": 4000,

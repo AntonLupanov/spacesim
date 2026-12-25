@@ -6,8 +6,8 @@
 namespace sim {
 // Все числа — стартовые, правятся по ходу тестов (game/config.json).
 struct ShipParams {
-    double dryMass = 41000, propellant = 9000; // кг; 9 т при 50 км/с дают около 10 км/с
-    double exhaust = 50000;                    // скорость истечения, м/с
+    double dryMass = 41000, propellant = 9000; // кг; 9 т при 100 км/с дают около 20 км/с
+    double exhaust = 100000;                   // скорость истечения, м/с
     double maxAccelG = 6;                      // маршевый при полной массе
     double rcsAccelG = 0.6;
     double maxRate = 1.2, angAccel = 2.5;      // рад/с, рад/с^2

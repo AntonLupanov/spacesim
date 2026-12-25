@@ -15,7 +15,8 @@ struct CombatParams {
     double silentTime = 240;         // с до перегрева в тихом режиме
     double coolTime = 60;            // с на полное остывание
     double coldGasG = 0.25;          // маневровые в тихом режиме
-    double coldGasDv = 60;           // м/с, запас холодного газа на бой: бесконечно сползать в тишине нельзя
+    double coldGasDv = 150;          // м/с, запас холодного газа: бесконечно сползать в тишине нельзя
+    double coldGasRefill = 3;        // м/с за секунду: вне тихого режима запас пополняется из общего топлива
     int missiles = 8, decoys = 8, kaz = 4;
     int foeMissiles = -1, foeDecoys = -1; // у противника; -1 — столько же, сколько у игрока
     double missileAccelG = 25, missileDv = 2700, missileClosing = 2200; // м/с
@@ -65,6 +66,7 @@ struct Track { // что сторона знает о противнике
     double blind = 0, exposed = 0;    // сколько секунд после потери он был закрыт рельефом и сколько на виду без тяги
     double error = 0;                 // радиус зоны, где он может быть, м
     bool burning = false;
+    bool byRadar = false;             // видим только благодаря своему радару
 };
 struct Command { // разовые команды и переключатели
     bool launch = false, decoy = false, silent = false, radar = false, fire = false;
@@ -76,6 +78,7 @@ struct Fighter {
     Track track;
     bool silent = false, radar = false, overheated = false, alive = true;
     double throttle = 0; // действительная тяга
+    bool painted = false; // нас облучает радар противника
     bool strafe = false; // работают маневровые: путь не рассчитать
     double coldGas = 0; // сколько м/с холодного газа осталось
     double heat = 0, reload = 0, hull = 1;
@@ -158,11 +161,15 @@ public:
     int salvo = 1;                         // ракет в одном пуске
     double standoff = 6000; // м, до какой дистанции идёт в атаку
     double gentle = 0.2;     // тяга обычного маневрирования: полная за секунды унесла бы с орбиты
+    bool chase = false;      // целенаправленно сближается и гасит скорость у цели, а не кружит
+    double burnTime = 9, pause = 0; // с: рывок в атаке и добавка к тишине после него
     double cruise = 400;     // м/с, быстрее не летает: унесёт от спутника
     double decoyAt = 7;      // с до удара, когда начинает сбрасывать ловушки
     double skill = 1;        // доля ракет, от которых вовремя делает рывок
     double breakAt = 5;      // с до удара, когда начинает рывок поперёк
     double launchEvery = 40; // с между пусками
+    double launchRange = 60000; // м, дальше ракеты не пускает
+    bool radarShot = false;  // включает радар, пока летят свои ракеты
     const char* mood = "";
     bool useSilent = true, useDecoys = true, evade = true; // для проверки, что приёмы действительно помогают
 

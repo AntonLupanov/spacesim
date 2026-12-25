@@ -523,7 +523,12 @@ func _event(e: Dictionary) -> void:
 		if Time.get_ticks_msec() - shell_t < 1500: return
 		shell_t = Time.get_ticks_msec()
 	_log("бой: %s %s %.0f" % ["игрок" if me else "противник", e["kind"], v])
+	if e["kind"] == "launch": # чтобы по журналу было понятно, как наводились
+		_log("     дистанция %.0f, противник: %s, его расчёт ошибается на %.0f м; тишина %s, запас %.1f км/с, холодный газ %.0f %%" % [fs["foe_true"].length(),
+			["не видит нас", "видит сам", "видит радаром"][fs["seen"]], fs["seen_off"], fs["silent"], sim.telemetry()["delta_v"] / 1000.0, fs["cold_gas"] * 100])
 	match e["kind"]:
+		"painted":
+			if me: hud.say("Радар противника нашёл вас: тихий режим от радара не прячет", hud.RED)
 		"contact": if me: hud.say("Противник обнаружен: %s" % _len(v), hud.GREEN)
 		"lost": if me: hud.say("Противник потерян", hud.AMBER)
 		"launch": hud.say("Ракета пошла, осталось %d" % v if me else "Противник пустил ракету", hud.GREEN if me else hud.RED)

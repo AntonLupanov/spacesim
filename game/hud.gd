@@ -21,7 +21,8 @@ const RED := Color(1.0, 0.35, 0.3)
 
 const HELP_FIGHT := """Бой
 Двигатель выдаёт вас за 250 км, но путь непредсказуем. Без тяги на виду вас достанет рельсотрон.
-В тихом режиме (G) вас видно только с 15 км, но копится тепло. Горы закрывают обзор.
+В тихом режиме (G) вас видно только с 15 км, но копится тепло. Радар видит и тихий корабль до 120 км.
+Пропав, смените курс: ракета найдёт вас, если расчёт противника ошибся меньше чем на 4 км.
 1 Рельсотрон — дальний бой по цели без тяги, до 60 км, перезарядка 12 с
 2 Лазер — взрывает ракеты ближе 8 км, заряда хватает на две-три подряд
 3 Автопушка — ближний бой, лучше ближе 3 км; по ракетам нужна длинная очередь
@@ -226,8 +227,21 @@ func _draw_fight() -> void:
 	var see: float = s["signature"]
 	var mode: String = "ТИХИЙ РЕЖИМ" if s["silent"] else "ДВИГАТЕЛЬ" if s["throttle"] > 0 else "РАДАР" if s["radar"] else "БЕЗ ТЯГИ"
 	_text(Vector2(x, y), "%s, видно с %s" % [mode, _km(see)], GREEN if s["silent"] else AMBER, 17)
-	var shown: bool = see > dist
-	_text(Vector2(x, y + 22), ("Без тяги на виду: достанет рельсотрон" if s["throttle"] <= 0 and dist < 45000 else "Противник, вероятно, вас видит") if shown else "Для противника вы скрыты", RED if shown else GREEN, 15)
+	# Что знает противник: видит, считает путь или потерял.
+	var off: float = s["seen_off"]
+	var know := ""
+	var kc := RED
+	if s["seen"] == 2:
+		know = "Противник видит вас РАДАРОМ"
+	elif s["seen"] == 1:
+		know = "Вас видят, а вы без тяги!" if s["throttle"] <= 0 and dist < 45000 else "Противник вас видит"
+	elif off < s["seeker_silent"]:
+		know = "Скрыты, но путь известен до %s" % _km(off)
+		kc = AMBER
+	else:
+		know = "Противник вас потерял, ошибка %s" % _km(off)
+		kc = GREEN
+	_text(Vector2(x, y + 22), know, kc, 15)
 	var left := ["%d%s" % [s["slugs_left"], _wait(s["gun_reload"])], "заряд %.0f %%%s" % [s["charge"] * 100, ", копится" if s["drained"] else ""],
 		"%d" % s["rounds_left"], "%d%s" % [s["missiles_left"], _wait(s["reload"])]]
 	for i in 4:
@@ -240,7 +254,7 @@ func _draw_fight() -> void:
 	if s["winner"] < 0:
 		var st := _weapon_state(s, dist, live)
 		_text(Vector2(x, y + 312), st, GREEN if st.ends_with("ОГОНЬ") or st.ends_with("хорошая") else AMBER, 15)
-	_text(Vector2(x, y + 334), "Холодный газ %.0f %%" % (s["cold_gas"] * 100), GREEN, 15)
+	_text(Vector2(x, y + 334), "Холодный газ %.0f %% (только в тишине)" % (s["cold_gas"] * 100), GREEN, 15)
 	_text(Vector2(x, y + 48), "Тепло", RED if s["overheated"] else GREEN, 15)
 	_bar(Vector2(x + 90, y + 38), 200, s["heat"], RED if s["heat"] > 0.8 or s["overheated"] else AMBER)
 	_text(Vector2(x, y + 70), "Корпус", GREEN, 15)
