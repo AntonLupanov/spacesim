@@ -5,6 +5,7 @@ var foe: Node3D
 var foe_glow: MeshInstance3D
 var pool: Array[MeshInstance3D] = []
 var tracers: MeshInstance3D
+var own := Basis.IDENTITY # оси корабля игрока
 var flashes := [] # [узел, возраст, срок, размер]
 var glow_tex: GradientTexture2D
 
@@ -25,7 +26,10 @@ func _ready() -> void:
 	tracers.mesh = ImmediateMesh.new()
 	var tm := StandardMaterial3D.new()
 	tm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	tm.albedo_color = Color(0.75, 0.9, 1.0)
+	tm.vertex_color_use_as_albedo = true
+	tm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	tm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	tracers.material_override = tm
 	tracers.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	tracers.extra_cull_margin = 16000
@@ -106,16 +110,39 @@ func update(s: Dictionary, dt: float) -> void:
 	var line: ImmediateMesh = tracers.mesh
 	line.clear_surfaces()
 	var sl: PackedVector3Array = s["slugs"]
-	if sl.size() > 1:
-		line.surface_begin(Mesh.PRIMITIVE_LINES)
-		for q in sl:
-			line.surface_add_vertex(q)
-		line.surface_end()
+	var sh: PackedVector3Array = s["shells"]
+	var barrel := own * Vector3(0, -2.6, 0) # стволы под носом: без сдвига трассы шли бы из глаз пилота
+	var bm: PackedVector3Array = s["beams"]
+	if sl.size() + sh.size() + bm.size() > 1:
+		line.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 		for i in range(0, sl.size(), 2):
-			_put(_take(n), sl[i], 0.02, Color(0.75, 0.9, 1.0))
+			_ribbon(line, sl[i], sl[i + 1], 0.0018, Color(0.75, 0.9, 1.0))
+		for i in range(0, sh.size(), 2):
+			_ribbon(line, sh[i] + barrel, sh[i + 1] + barrel, 0.0009, Color(1.0, 0.75, 0.35, 0.7))
+		for i in range(0, bm.size(), 2):
+			var mine: bool = i == 0 and s["my_beam"]
+			var from := own * Vector3(0, -2.6, -5) if mine else bm[i] # из башни под носом, иначе луч бьёт из камеры
+			_ribbon(line, from, bm[i + 1], 0.0015, Color(0.35, 1.0, 0.5, 0.8) if mine else Color(1.0, 0.3, 0.25, 0.8))
+			_put(_take(n), bm[i + 1], 0.03, Color(0.8, 1.0, 0.8) if mine else Color(1.0, 0.6, 0.5))
 			n += 1
+		line.surface_end()
+	for i in range(0, sl.size(), 2):
+		_put(_take(n), sl[i], 0.02, Color(0.75, 0.9, 1.0))
+		n += 1
 	for i in range(n, pool.size()):
 		pool[i].visible = false
+
+# Полоска, повёрнутая к камере. Ширина растёт с дальностью, поэтому след виден и за километры.
+func _ribbon(m: ImmediateMesh, a: Vector3, b: Vector3, w: float, c: Color) -> void:
+	var eye := get_viewport().get_camera_3d().position
+	var side := (b - a).cross((a + b) * 0.5 - eye).normalized()
+	if side.length() < 0.5: # смотрим точно вдоль следа
+		side = own.x
+	var sa := side * maxf(0.012, a.distance_to(eye) * w)
+	var sb := side * maxf(0.012, b.distance_to(eye) * w)
+	for p in [a - sa, a + sa, b + sb, a - sa, b + sb, b - sb]:
+		m.surface_set_color(c)
+		m.surface_add_vertex(p)
 
 func _take(n: int) -> MeshInstance3D:
 	while pool.size() <= n:

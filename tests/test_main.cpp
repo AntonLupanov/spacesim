@@ -324,7 +324,7 @@ static void testCombat() {
                 me.hold = Hold::Face;
                 me.face = d.aim(0);
                 fire.fire = d.t > 2;
-                foe.throttle = jink && std::fmod(d.t, 4) < 2 ? 1 : 0;
+                foe.throttle = jink && std::fmod(d.t, 3.7) < 2 ? 1 : 0;
                 d.step(1 / 60.0, me, fire, foe, none);
                 for (auto& e : d.events) {
                     shots += e.kind == "gun";
@@ -338,6 +338,29 @@ static void testCombat() {
     const int still = gun(false), moving = gun(true);
     std::printf("рельсотрон с 20 км: без тяги попадает %d%%, по рывкам %d%%\n", still, moving);
     CHECK(still >= 75 && moving <= 25, "рельсотрон: %d %d", still, moving);
+    // Роли оружия: автопушка сильна вблизи и слаба вдали, лазер кораблю почти не вредит.
+    auto harm = [&](int weapon, double range) { // доля корпуса за 5 с огня по цели без тяги
+        Sim s(a.terrain);
+        s.startCanyonApproach(-40000, 9000);
+        CombatParams p;
+        p.seeSilent = 1e6;
+        Combat d(s, p, 3);
+        d.enemy.s.r = normalize(s.s.r + normalize(s.s.v) * range) * length(s.s.r);
+        d.enemy.s.v = s.s.v;
+        Input me, foe;
+        Command fire, none;
+        fire.weapon = weapon;
+        while (d.t < 7 + range / p.shellSpeed && !d.over()) {
+            me.hold = Hold::Face;
+            me.face = d.aim(0, weapon);
+            fire.fire = d.t > 2 && d.t < 7;
+            d.step(1 / 60.0, me, fire, foe, none);
+        }
+        return 1 - d.f[1].hull;
+    };
+    const double cannonNear = harm(CANNON, 2000), cannonFar = harm(CANNON, 10000), laser = harm(LASER, 3000);
+    std::printf("урон кораблю за 5 с: автопушка с 2 км %.2f, с 10 км %.2f, лазер с 3 км %.2f\n", cannonNear, cannonFar, laser);
+    CHECK(cannonNear > 0.5 && cannonFar < 0.15 && laser < 0.1, "роли оружия: %g %g %g", cannonNear, cannonFar, laser);
     // Активная защита: летящий прямо корабль сбивает большинство одиночных ракет. Противник при этом не висит.
     int down = 0, sent = 0;
     double coasting = 0, all = 0;
@@ -347,15 +370,15 @@ static void testCombat() {
         CombatParams p;
         p.foeMissiles = 3;
         Combat d(s, p, uint32_t(k + 1));
-        d.f[0].antiMissile = true;
         Pilot bot(1);
         bot.reaction = 1.5;
         Input me, foe;
         Command mine, his;
         while (d.t < 130 && !d.over()) {
             me.hold = Hold::Face;
-            me.face = d.aim(0);
-            mine.fire = d.gunMissile(0) != nullptr;
+            me.face = d.aim(0, LASER);
+            mine.weapon = LASER;
+            mine.fire = d.incoming(0) && length(d.incoming(0)->s.r - s.s.r) < d.par.laserRange;
             bot.control(d, 1 / 60.0, foe, his);
             d.step(1 / 60.0, me, mine, foe, his);
             coasting += d.f[1].throttle <= 0;
@@ -367,7 +390,7 @@ static void testCombat() {
             d.events.clear();
         }
     }
-    std::printf("рельсотрон против ракет: сбито %d из %d; противник без тяги %.0f%% времени\n", down, sent, 100 * coasting / all);
+    std::printf("лазер против ракет: сбито %d из %d; противник без тяги %.0f%% времени\n", down, sent, 100 * coasting / all);
     CHECK(down * 10 >= sent * 6, "сбито %d из %d", down, sent);
     CHECK(coasting < all * 0.7, "противник висит без тяги");
     // Фишка должна работать: тихий режим у ботов с человеческой реакцией не должен явно вредить.

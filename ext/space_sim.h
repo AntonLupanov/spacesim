@@ -35,7 +35,7 @@ public:
     void combat_start(const godot::Dictionary& cfg, int seed);
     void combat_stop() { fight.reset(); }
     bool in_combat() const { return fight != nullptr; }
-    void combat_command(bool launch, bool decoy, bool silent, bool radar, bool fire);
+    void combat_command(bool launch, bool decoy, bool silent, bool radar, bool fire, int weapon, bool at_missile);
     godot::Dictionary combat_state(); // только то, что видит игрок; события отдаются один раз
     double max_warp() const { return fight ? fight->maxWarp() : 1e9; }
 

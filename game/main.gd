@@ -20,6 +20,15 @@ var cfg := {}
 var throttle := 0.0
 var damp := true
 var hold := 0
+enum { RAIL, LASER, CANNON, MISSILE }
+var weapon := RAIL
+var at_missile := false # рельсотрон и автопушка целятся в ракету
+var flying := false # мышь захвачена и ведёт корабль
+var armed := false
+var steer := Vector2.ZERO # отклонение мыши от центра: дальше — быстрее поворот
+var ctl := {}
+var cam_basis := Basis.IDENTITY
+var shell_t := 0
 var surface := true
 var warp_i := 0
 var chase := false
@@ -60,6 +69,7 @@ func _load_cfg() -> void:
 		var v = JSON.parse_string(t) if t != "" else null
 		if v is Dictionary:
 			cfg = v
+			ctl = cfg.get("controls", {})
 			_log("настройки: " + p)
 			break
 
@@ -154,6 +164,8 @@ func _ready() -> void:
 			_motion(a.trim_prefix("--motion="))
 		elif a.begins_with("--bench="):
 			_bench(float(a.trim_prefix("--bench=")))
+	if OS.get_cmdline_user_args().is_empty():
+		_capture(true)
 	if shots_dir != "" and shots_dir != "-":
 		_shots()
 
@@ -227,6 +239,9 @@ func _restart() -> void:
 	sim.set_bot(false)
 	throttle = 0
 	hold = 0
+	weapon = RAIL
+	at_missile = false
+	steer = Vector2.ZERO
 	warp_i = 0
 	damp = true
 	surface = true
@@ -246,28 +261,63 @@ func _restart() -> void:
 	hud.fight = {}
 	_log("старт: " + ("бой %d" % duel_seed if fight else "полёт"))
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_capture(false)
+
+# Мышь ведёт корабль, пока захвачена окном. Esc или уход из окна отпускают её.
+func _capture(on: bool) -> void:
+	flying = on
+	steer = Vector2.ZERO
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on else Input.MOUSE_MODE_VISIBLE
+
+func _hold(h: int) -> void:
+	hold = 0 if hold == h else h
+	steer = Vector2.ZERO
+
 func _unhandled_input(e: InputEvent) -> void:
-	if e is InputEventMouseMotion and e.button_mask & MOUSE_BUTTON_MASK_RIGHT:
-		yaw -= e.relative.x * 0.004
-		pitch = clampf(pitch - e.relative.y * 0.004, -1.5, 1.5)
+	if e is InputEventMouseMotion and flying:
+		if e.button_mask & MOUSE_BUTTON_MASK_RIGHT: # осмотр
+			yaw -= e.relative.x * 0.004
+			pitch = clampf(pitch - e.relative.y * 0.004, -1.5, 1.5)
+		else:
+			steer = (steer + e.screen_relative * 0.0025 * float(ctl.get("mouse_sensitivity", 1.0))).limit_length(1.0)
+			if hold > 0 and steer.length() > 0.2: # повёл мышью — взял нос на себя
+				hold = 0
 	elif e is InputEventMouseButton and e.pressed:
-		if e.button_index == MOUSE_BUTTON_WHEEL_UP:
-			zoom = maxf(22, zoom * 0.9)
-		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			zoom = minf(600, zoom * 1.1)
+		if not flying:
+			if e.button_index == MOUSE_BUTTON_LEFT:
+				_capture(true)
+				armed = false # этот щелчок только возвращает управление
+		elif e.button_index == MOUSE_BUTTON_LEFT:
+			armed = true
+			if weapon == MISSILE:
+				_launch()
+		elif e.button_index == MOUSE_BUTTON_WHEEL_UP or e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			var up: bool = e.button_index == MOUSE_BUTTON_WHEEL_UP
+			if chase and e.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+				zoom = clampf(zoom * (0.9 if up else 1.1), 22, 600)
+			else:
+				throttle = clampf(throttle + (0.1 if up else -0.1), 0, 1)
 	elif e is InputEventKey and e.pressed and not e.echo:
 		match e.physical_keycode:
+			KEY_1: _weapon(RAIL)
+			KEY_2: _weapon(LASER)
+			KEY_3: _weapon(CANNON)
+			KEY_4: _weapon(MISSILE)
+			KEY_TAB:
+				if fight and fs.get("incoming", false):
+					at_missile = not at_missile
+			KEY_T: if fight: _hold(4)
+			KEY_SPACE: if fight: _hold(5)
+			KEY_V: if fight: _hold(6)
+			KEY_5: _hold(1)
+			KEY_6: _hold(2)
+			KEY_7: _hold(3)
+			KEY_0: _hold(0)
 			KEY_Z: throttle = 1
 			KEY_X: throttle = 0
-			KEY_T: damp = not damp
-			KEY_0: hold = 0
-			KEY_1: hold = 1
-			KEY_2: hold = 2
-			KEY_3: hold = 3
-			KEY_4: hold = 4 if fight else 0
-			KEY_5: hold = 5 if fight else 0
-			KEY_6: hold = 6 if fight else 0
-			KEY_SPACE: _launch()
+			KEY_K: damp = not damp
 			KEY_F:
 				if fight:
 					if fs.get("decoy_wait", 0.0) > 0:
@@ -284,7 +334,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_M:
 				fight = not fight
 				_restart()
-			KEY_V: surface = not surface
+			KEY_O: surface = not surface
 			KEY_PERIOD: warp_i = mini(warp_i + 1, WARPS.size() - 1)
 			KEY_COMMA: warp_i = maxi(warp_i - 1, 0)
 			KEY_C:
@@ -299,7 +349,13 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_F11:
 				var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
-			KEY_ESCAPE: get_tree().quit()
+			KEY_ESCAPE:
+				if flying: _capture(false)
+				else: get_tree().quit()
+
+func _weapon(w: int) -> void:
+	if fight:
+		weapon = w
 
 func _launch() -> void:
 	if not fight or fs.is_empty():
@@ -314,11 +370,11 @@ func _launch() -> void:
 		launch = true
 
 func _gun() -> bool:
-	if loading > 0 or fs.is_empty() or fs["slugs_left"] <= 0 or sim.get_bot():
+	if loading > 0 or fs.is_empty() or sim.get_bot() or weapon == MISSILE:
 		return false
-	var on := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_physical_key_pressed(KEY_ENTER)
+	var on := (flying and armed and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or Input.is_physical_key_pressed(KEY_ENTER) or Input.is_joy_button_pressed(0, JOY_BUTTON_A)
 	# Вслепую снаряд не попадёт: расчёт врёт на десятки метров. Радар включаем сами.
-	if on and not radar and not fs["foe_live"] and not fs["aim_missile"] and fs["foe_pos"].length() < fs["gun_range"]:
+	if on and weapon != LASER and not radar and not fs["foe_live"] and not fs["aim_missile"] and fs["aim_ok"]:
 		radar = true
 		silent = false
 		hud.say("Цель не видна: включаю радар (Y — выключить)", hud.AMBER)
@@ -350,13 +406,23 @@ func _process(dt: float) -> void:
 		return
 	dt = minf(dt, 0.1)
 	throttle = clampf(throttle + dt * 0.6 * (_axis(KEY_CTRL, KEY_SHIFT) + _joy(JOY_AXIS_TRIGGER_RIGHT) - _joy(JOY_AXIS_TRIGGER_LEFT)), 0, 1)
-	# S и стик на себя — нос вверх, как в самолёте и KSP.
-	var stick := Vector3(_axis(KEY_W, KEY_S) + _joy(JOY_AXIS_LEFT_Y),
-		_axis(KEY_D, KEY_A) - _joy(JOY_AXIS_LEFT_X),
+	# Мышь: чем дальше от центра, тем быстрее поворот; у центра мёртвая зона, рядом с ней ход плавный.
+	var m := steer.normalized() * pow(clampf((steer.length() - 0.05) / 0.95, 0, 1), 1.5)
+	if hold > 0: # небольшое движение не сбивает удержание носа
+		m = Vector2.ZERO
+	if ctl.get("invert_y", false):
+		m.y = -m.y
+	var stick := Vector3(-m.y + _joy(JOY_AXIS_LEFT_Y), -m.x - _joy(JOY_AXIS_LEFT_X),
 		_axis(KEY_E, KEY_Q) + _btn(JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_LEFT_SHOULDER)).clampf(-1, 1)
-	var rcs := Vector3(_axis(KEY_J, KEY_L) + _joy(JOY_AXIS_RIGHT_X),
-		_axis(KEY_K, KEY_I) - _joy(JOY_AXIS_RIGHT_Y),
-		_axis(KEY_H, KEY_N) + _btn(JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN)).clampf(-1, 1)
+	var ws := _axis(KEY_S, KEY_W)
+	var fwd: bool = ctl.get("ws", "vertical") == "forward"
+	var hn := _axis(KEY_N, KEY_H)
+	var rcs := Vector3(_axis(KEY_A, KEY_D) + _joy(JOY_AXIS_RIGHT_X),
+		(hn if fwd else ws) - _joy(JOY_AXIS_RIGHT_Y),
+		-(ws if fwd else hn) + _btn(JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN)).clampf(-1, 1)
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): # отпустил осмотр — камера возвращается к носу
+		yaw *= exp(-6.0 * dt)
+		pitch *= exp(-6.0 * dt)
 	if throttle > 0: # дал тягу — вышел из тихого режима
 		silent = false
 	sim.set_controls(stick, rcs, throttle, damp, hold, surface)
@@ -366,7 +432,9 @@ func _process(dt: float) -> void:
 			loading = 0
 		dt = 0.0
 	if fight and dt > 0:
-		sim.combat_command(launch, decoy, silent, radar, _gun())
+		if at_missile and not fs.get("incoming", false):
+			at_missile = false
+		sim.combat_command(launch, decoy, silent, radar, _gun(), weapon, at_missile)
 		launch = false
 		decoy = false
 	var real: float = sim.advance(dt, WARPS[warp_i])
@@ -394,15 +462,11 @@ func _view(dt: float, force_path: bool) -> void:
 	ship.visible = chase
 	var d: Dictionary = sim.telemetry()
 	if chase:
-		var up: Vector3 = d["up"]
-		var f: Vector3 = d["surface_dir"]
-		f = (f - up * f.dot(up)).normalized()
-		if f.length() < 0.5:
-			f = -b.z
-		var o := (-f).rotated(up, yaw)
-		o = o.rotated(up.cross(o).normalized(), -0.22 + pitch * 0.9)
-		cam.position = o * zoom
-		cam.basis = Basis.looking_at(-o, up)
+		# Камера летит за кораблём и чуть отстаёт в повороте: по отставанию виден разворот.
+		cam_basis = b if force_path or dt <= 0 else cam_basis.orthonormalized().slerp(b, 1.0 - exp(-7.0 * dt))
+		var look := cam_basis * Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
+		cam.position = look * Vector3(0, 0.24, 1) * zoom
+		cam.basis = look
 	else:
 		cam.position = b * Vector3(0, 1.9, -6.2)
 		cam.basis = b * Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
@@ -445,14 +509,19 @@ func _fight_view(dt: float) -> void:
 		silent = false
 	for e in fs["events"]:
 		_event(e)
+	fview.own = sim.ship_basis()
 	fview.update(fs, dt)
 	hud.fight = fs
+	hud.weapon = weapon
 	hud.hold = hold
 
 func _event(e: Dictionary) -> void:
 	var me: bool = e["side"] == 0
 	var v: float = e["value"]
 	var pos: Vector3 = e["pos"]
+	if e["kind"] == "shell": # попаданий десятки в секунду: пишем не чаще раза в 1,5 с
+		if Time.get_ticks_msec() - shell_t < 1500: return
+		shell_t = Time.get_ticks_msec()
 	_log("бой: %s %s %.0f" % ["игрок" if me else "противник", e["kind"], v])
 	match e["kind"]:
 		"contact": if me: hud.say("Противник обнаружен: %s" % _len(v), hud.GREEN)
@@ -465,7 +534,7 @@ func _event(e: Dictionary) -> void:
 			hud.say("Наша ракета ушла на ловушку" if me else "Ракета противника ушла на ловушку", hud.AMBER if me else hud.GREEN)
 			fview.flash(pos, 150, 0.8, Color(1, 0.7, 0.4))
 		"miss":
-			if not me and throttle > 0: hud.say("Ракета прошла: снимите тягу (X), 6 и тяга — вернуться", hud.AMBER)
+			if not me and throttle > 0: hud.say("Ракета прошла: снимите тягу (X), V и тяга — вернуться", hud.AMBER)
 			hud.say("Наша ракета промахнулась" if me else "Ракета противника промахнулась", hud.AMBER if me else hud.GREEN)
 		"ground": if me: hud.say("Наша ракета ударилась о рельеф", hud.AMBER)
 		"overheat": if me: hud.say("Перегрев! Тихий режим закончился", hud.RED)
@@ -475,8 +544,13 @@ func _event(e: Dictionary) -> void:
 			if me: shake = 1.0
 		"gun": if not me and not fs["foe_live"]: hud.say("Вспышка: противник стреляет из рельсотрона", hud.RED)
 		"shotdown":
-			hud.say("Ракета сбита рельсотроном" if me else "Противник сбил нашу ракету", hud.GREEN if me else hud.AMBER)
+			hud.say("Ракета сбита: %s" % ["рельсотрон", "лазер", "автопушка"][int(v)] if me else "Противник сбил нашу ракету", hud.GREEN if me else hud.AMBER)
 			fview.flash(pos, 200, 0.8, Color(1, 0.8, 0.5))
+		"burst": if not me: hud.say("Противник бьёт из автопушки", hud.RED)
+		"shell":
+			hud.say("По кораблю попадает автопушка! Уходите вбок" if me else "Автопушка попадает, корпус противника %.0f %%" % (maxf(v, 0) * 100), hud.RED if me else hud.GREEN)
+			fview.flash(pos, 30, 0.3, Color(1, 0.8, 0.5))
+			if me: shake = maxf(shake, 0.4)
 		"slug":
 			hud.say("Снаряд рельсотрона попал в корабль! Дайте тягу вбок" if me else "Попадание из рельсотрона", hud.RED if me else hud.GREEN)
 			fview.flash(pos, 90, 0.5, Color(0.7, 0.85, 1.0))
@@ -504,17 +578,19 @@ func _hud(d: Dictionary, b: Basis) -> void:
 	if hud.impact >= 0 and d["status"] == 0:
 		l.append("! Удар через %.0f с" % hud.impact)
 	hud.lines = l
+	hud.steer = steer if flying and hold == 0 and not sim.get_bot() else Vector2.ZERO
+	hud.steering = flying and not sim.get_bot()
 	var r := PackedStringArray()
 	r.append("%s, время x%.0f" % [d["body"], WARPS[warp_i]])
 	r.append("Гашение вращения: %s" % ("вкл" if damp else "ВЫКЛ"))
-	r.append("Управление: бот" if sim.get_bot() else "Нос: %s" % ["ручной", "по скорости", "против скорости", "вверх", "на цель", "поперёк ракеты", "гасить скорость к противнику"][hold])
+	r.append("Управление: бот" if sim.get_bot() else "Нос: %s" % ["ручной", "по скорости", "против скорости", "вверх", "на цель (T)", "поперёк ракеты (Пробел)", "гасить скорость к противнику (V)"][hold])
 	if d.has("canyon_s"):
 		var s: float = d["canyon_s"]
 		r.append("До ущелья %s" % _len(-s) if s < 0 else "Ущелье: пройдено %s из 70 км" % _len(s))
 	r.append("%d кадров/с, участков %d, очередь %d" % [Engine.get_frames_per_second(), sim.drawn(), sim.pending()])
 	hud.info = r
 	var st: int = d["status"]
-	hud.message = "" if st == 0 else ("Посадка. Маневровые вверх (I) — взлёт" if st == 1 else "Корабль разбит: %.0f м/с. R — заново" % d["impact_speed"])
+	hud.message = "" if st == 0 else ("Посадка. Маневровые вверх (W) — взлёт" if st == 1 else "Корабль разбит: %.0f м/с. R — заново" % d["impact_speed"])
 	if sim.get_bot() and st == 0:
 		hud.message = "" if shots_dir != "" else "Ведёт бот (B — взять управление)"
 	var w: int = fs.get("winner", -1)
@@ -523,6 +599,8 @@ func _hud(d: Dictionary, b: Basis) -> void:
 	if st != last_status:
 		last_status = st
 		_log("статус %d, удар %.1f м/с, ущелье %.0f м" % [st, d["impact_speed"], d.get("canyon_s", 0.0)])
+	if not flying and shots_dir == "" and hud.message == "":
+		hud.message = "Щёлкните мышью, чтобы управлять. Esc — выход"
 	if loading > 0 and shots_dir == "":
 		hud.message = "Строю рельеф: осталось %d участков" % sim.pending()
 	hud.queue_redraw()
@@ -563,7 +641,7 @@ func _shots() -> void:
 			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
 	if only == "" or only.contains("b"):
 		await _fight_shots()
-		await _gun_shot()
+		await _gun_shots()
 	get_tree().quit()
 
 # Бой бота с ботом; снимаем первые кадры, где случилось нужное.
@@ -609,35 +687,38 @@ func _fight_shots() -> void:
 		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [shots_dir, got])
 		_log("%s: %.0f с боя" % [got, t])
 
-# Рельсотрон крупным планом: 20 км до цели, выстрел игрока.
-func _gun_shot() -> void:
-	fight = true
-	duel_seed = 6
-	_restart()
-	sim.reset_canyon(5000, 6000)
-	sim.combat_start(cfg.get("combat", {}), 7)
-	sim.set_bot(false)
-	chase = false
-	var fired := false
-	for i in 600:
-		sim.set_controls(Vector3.ZERO, Vector3.ZERO, 0.0, true, 4, true)
-		sim.combat_command(false, false, false, true, i > 30)
-		sim.advance(1.0 / 30, 1)
-		_fight_view(1.0 / 30)
-		if fs["slugs"].size() > 0 and i > 200:
-			fired = true
-			break
-	sim.advance(0.1, 1)
-	shake = 0.0
-	for i in 400:
+# Выстрелы игрока крупным планом: рельсотрон с 20 км, лазер по ракете, автопушка с 3,5 км.
+func _gun_shots() -> void:
+	for p in [[RAIL, 5000.0, "b7_gun"], [LASER, 5000.0, "b8_laser"], [CANNON, 21500.0, "b9_cannon"]]:
+		fight = true
+		_restart()
+		sim.reset_canyon(p[1], 6000)
+		sim.combat_start(cfg.get("combat", {}), 7)
+		sim.set_bot(false)
+		chase = false
+		weapon = p[0]
+		hold = 4
+		var fired := false
+		for i in 3600:
+			sim.set_controls(Vector3.ZERO, Vector3.ZERO, 0.0, true, hold, true)
+			sim.combat_command(false, false, false, true, i > 60 and (weapon != LASER or (fs["aim_missile"] and fs["aim_ok"])), weapon, false)
+			sim.advance(1.0 / 30, 1)
+			_fight_view(1.0 / 30)
+			if i > 100 and (fs["slugs"].size() > 0 if weapon == RAIL else fs["my_beam"] and fs["aim_heat"] > 0.4 if weapon == LASER else fs["shells"].size() > 40):
+				fired = true
+				break
+		if weapon == RAIL:
+			sim.advance(0.1, 1)
+		shake = 0.0
+		for i in 400:
+			_view(0.0, true)
+			if sim.pending() == 0 and i > 6: break
+			OS.delay_msec(4)
+		await get_tree().process_frame
 		_view(0.0, true)
-		if sim.pending() == 0 and i > 6: break
-		OS.delay_msec(4)
-	await get_tree().process_frame
-	_view(0.0, true)
-	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png("%s/b7_gun.png" % shots_dir)
-	_log("b7_gun: %s" % ("выстрел" if fired else "выстрела нет"))
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [shots_dir, p[2]])
+		_log("%s: %s" % [p[2], "выстрел" if fired else "выстрела нет"])
 
 func _shot_view(to: Vector3) -> void:
 	_view(0.0, true)
