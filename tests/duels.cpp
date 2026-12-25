@@ -1,7 +1,7 @@
-// Дуэли двух автоматов: длительность и исход при текущих числах. Запуск: duels [сколько] [ключи]
+// Дуэли двух автоматов на кораблях «всего понемногу»: длительность и исход при текущих числах. Запуск: duels [сколько] [ключи]
 // Ключи: v — подробно; s, d, e — первый пилот не умеет тихий режим, ловушки, уклонение;
 // g — первый без рельсотрона, G — оба.
-// Третье и четвёртое числа: за сколько секунд до удара боты начинают рывок и ближе скольких км не подходят; пятое — запас скорости ракеты, м/с; шестое и седьмое — ракеты и ловушки второго.
+// Третье и четвёртое числа: за сколько секунд до удара боты начинают рывок и ближе скольких км не подходят; пятое — запас скорости ракеты, м/с; шестое — ловушки второго.
 // k — оба делают рывок лишь от 40% ракет, как противник в игре.
 // i — первый ничего не делает, h — реагирует с опозданием 1,5 с, как человек, H — второй так же.
 #include "../core/combat.h"
@@ -25,8 +25,7 @@ int main(int argc, char** argv) {
         a.startCanyonApproach(-40000 + 1500 * (k % 9), 5000 + 400 * (k % 7));
         CombatParams par;
         if (argc > 5) par.missileDv = std::atof(argv[5]);
-        if (argc > 6) par.foeMissiles = std::atoi(argv[6]);
-        if (argc > 7) par.foeDecoys = std::atoi(argv[7]);
+        if (argc > 6) par.foeDecoys = std::atoi(argv[6]);
         Combat c(a, par, uint32_t(k + 1));
         Pilot p0(0), p1(1);
         p0.useSilent = !has('s');
@@ -64,7 +63,7 @@ int main(int argc, char** argv) {
         if (c.over()) ++win[c.winner]; else ++unfinished;
         sum += c.t; lo = std::min(lo, c.t); hi = std::max(hi, c.t);
         if (n <= 10) std::printf("%2d: %4.0f с, исход %d, корпус %.2f/%.2f, КАЗ %d/%d, ракет %d/%d, запас %.1f/%.1f км/с\n", k, c.t, c.winner, c.f[0].hull, c.f[1].hull,
-                    c.f[0].kaz, c.f[1].kaz, c.f[0].missiles, c.f[1].missiles, a.deltaV() / 1000, c.enemy.deltaV() / 1000);
+                    c.f[0].kaz, c.f[1].kaz, c.f[0].missiles(MISSILE), c.f[1].missiles(MISSILE), a.deltaV() / 1000, c.enemy.deltaV() / 1000);
     }
     std::printf("итог: первый %d, второй %d, разошлись %d, не закончили %d; длительность %.0f с (%.0f..%.0f); в тишине %.0f%%, противник виден %.0f%%\n",
                 win[0], win[1], win[2], unfinished, sum / n, lo, hi, 100 * silent / total, 100 * live / total);

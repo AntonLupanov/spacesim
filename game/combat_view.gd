@@ -111,12 +111,15 @@ func update(s: Dictionary, dt: float) -> void:
 	line.clear_surfaces()
 	var sl: PackedVector3Array = s["slugs"]
 	var sh: PackedVector3Array = s["shells"]
+	var pu: PackedVector3Array = s["pulses"]
 	var barrel := own * Vector3(0, -2.6, 0) # стволы под носом: без сдвига трассы шли бы из глаз пилота
 	var bm: PackedVector3Array = s["beams"]
-	if sl.size() + sh.size() + bm.size() > 1:
+	if sl.size() + sh.size() + bm.size() + pu.size() > 1:
 		line.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 		for i in range(0, sl.size(), 2):
 			_ribbon(line, sl[i], sl[i + 1], 0.0018, Color(0.75, 0.9, 1.0))
+		for i in range(0, pu.size(), 2):
+			_ribbon(line, pu[i], pu[i + 1], 0.003, Color(0.75, 0.4, 1.0))
 		for i in range(0, sh.size(), 2):
 			_ribbon(line, sh[i] + barrel, sh[i + 1] + barrel, 0.0009, Color(1.0, 0.75, 0.35, 0.7))
 		for i in range(0, bm.size(), 2):
@@ -128,6 +131,9 @@ func update(s: Dictionary, dt: float) -> void:
 		line.surface_end()
 	for i in range(0, sl.size(), 2):
 		_put(_take(n), sl[i], 0.02, Color(0.75, 0.9, 1.0))
+		n += 1
+	for i in range(0, pu.size(), 2):
+		_put(_take(n), pu[i], 0.035, Color(0.75, 0.4, 1.0))
 		n += 1
 	for i in range(n, pool.size()):
 		pool[i].visible = false

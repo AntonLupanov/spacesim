@@ -20,8 +20,13 @@ var cfg := {}
 var throttle := 0.0
 var damp := true
 var hold := 0
-enum { RAIL, LASER, CANNON, MISSILE }
+enum { RAIL, LASER, CANNON, MISSILE, PULSE, HEAVY, ANTIRAD } # как в ядре
 var weapon := RAIL
+var salvo_all := true # ракеты: из всех заряженных шахт или по одной
+var menu: Control
+var catalog := {}
+var mine := {} # комплекты: {hull, weapons}; у противника ещё бывает {random}
+var his := {}
 var at_missile := false # рельсотрон и автопушка целятся в ракету
 var flying := false # мышь захвачена и ведёт корабль
 var armed := false
@@ -156,6 +161,21 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--"): # проверки идут по ущелью без противника
 			fight = false
+	catalog = sim.catalog()
+	mine = catalog["presets"][3]
+	his = catalog["presets"][4]
+	menu = Control.new()
+	menu.set_script(load("res://menu.gd"))
+	menu.cat = catalog
+	menu.visible = false
+	layer.add_child(menu)
+	menu.start.connect(func(a, b):
+		mine = a
+		his = b
+		fight = true
+		_restart()
+		_menu(false))
+	menu.resume.connect(func(): _menu(false))
 	_restart()
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shots="):
@@ -165,7 +185,8 @@ func _ready() -> void:
 		elif a.begins_with("--bench="):
 			_bench(float(a.trim_prefix("--bench=")))
 	if OS.get_cmdline_user_args().is_empty():
-		_capture(true)
+		_menu(true)
+		menu.back.visible = false # возвращаться пока некуда
 	if shots_dir != "" and shots_dir != "-":
 		_shots()
 
@@ -239,8 +260,8 @@ func _restart() -> void:
 	sim.set_bot(false)
 	throttle = 0
 	hold = 0
-	weapon = RAIL
 	at_missile = false
+	salvo_all = true
 	steer = Vector2.ZERO
 	warp_i = 0
 	damp = true
@@ -255,11 +276,30 @@ func _restart() -> void:
 	hud.feed.clear()
 	if fight:
 		duel_seed += 1
-		sim.combat_start(cfg.get("combat", {}), duel_seed)
+		var foe := his
+		if foe.get("random", false):
+			foe = catalog["presets"].pick_random()
+		sim.combat_start(cfg.get("combat", {}), duel_seed, mine, foe)
+		weapon = sim.combat_state()["arms"][0]["weapon"]
+		_log("комплект: %s; противник: %s" % [_kit(mine), "случайный" if his.get("random", false) else _kit(foe)])
 	else:
 		sim.combat_stop()
 	hud.fight = {}
 	_log("старт: " + ("бой %d" % duel_seed if fight else "полёт"))
+
+func _kit(k: Dictionary) -> String:
+	var n := PackedStringArray()
+	for w in k["weapons"]:
+		n.append(catalog["weapons"][w]["name"])
+	return "%s (%s)" % [catalog["hulls"][k["hull"]]["name"], ", ".join(n)]
+
+# Пока меню открыто, время в игре стоит.
+func _menu(on: bool) -> void:
+	menu.visible = on
+	menu.back.visible = true
+	hud.visible = not on
+	armed = false
+	_capture(not on)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
@@ -276,6 +316,10 @@ func _hold(h: int) -> void:
 	steer = Vector2.ZERO
 
 func _unhandled_input(e: InputEvent) -> void:
+	if menu.visible:
+		if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE and menu.back.visible:
+			_menu(false)
+		return
 	if e is InputEventMouseMotion and flying:
 		if e.button_mask & MOUSE_BUTTON_MASK_RIGHT: # осмотр
 			yaw -= e.relative.x * 0.004
@@ -291,7 +335,7 @@ func _unhandled_input(e: InputEvent) -> void:
 				armed = false # этот щелчок только возвращает управление
 		elif e.button_index == MOUSE_BUTTON_LEFT:
 			armed = true
-			if weapon == MISSILE:
+			if weapon == MISSILE or weapon == ANTIRAD:
 				_launch()
 		elif e.button_index == MOUSE_BUTTON_WHEEL_UP or e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			var up: bool = e.button_index == MOUSE_BUTTON_WHEEL_UP
@@ -301,10 +345,10 @@ func _unhandled_input(e: InputEvent) -> void:
 				throttle = clampf(throttle + (0.1 if up else -0.1), 0, 1)
 	elif e is InputEventKey and e.pressed and not e.echo:
 		match e.physical_keycode:
-			KEY_1: _weapon(RAIL)
-			KEY_2: _weapon(LASER)
-			KEY_3: _weapon(CANNON)
-			KEY_4: _weapon(MISSILE)
+			KEY_1: _weapon(0)
+			KEY_2: _weapon(1)
+			KEY_3: _weapon(2)
+			KEY_4: _weapon(3)
 			KEY_TAB:
 				if fight and fs.get("incoming", false):
 					at_missile = not at_missile
@@ -350,27 +394,38 @@ func _unhandled_input(e: InputEvent) -> void:
 				var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
 			KEY_ESCAPE:
-				if flying: _capture(false)
-				else: get_tree().quit()
+				_menu(true)
 
-func _weapon(w: int) -> void:
-	if fight:
-		weapon = w
+# Клавиша — номер в списке установленного оружия. Повторное нажатие у ракет меняет залп.
+func _weapon(n: int) -> void:
+	if not fight or fs.is_empty() or n >= fs["arms"].size():
+		return
+	var w: int = fs["arms"][n]["weapon"]
+	if w == weapon and (w == MISSILE or w == ANTIRAD):
+		salvo_all = not salvo_all
+	weapon = w
+
+func _arm() -> Dictionary:
+	for a in fs["arms"]:
+		if a["weapon"] == weapon:
+			return a
+	return fs["arms"][0]
 
 func _launch() -> void:
 	if not fight or fs.is_empty():
 		return
-	if fs["missiles_left"] <= 0:
+	var a := _arm()
+	if a["left"] <= 0:
 		hud.say("Ракет нет", hud.AMBER)
-	elif fs["reload"] > 0:
-		hud.say("Пусковая готовится: %.0f с" % ceilf(fs["reload"]), hud.AMBER)
+	elif a["loaded"] <= 0:
+		hud.say("Шахты перезаряжаются: %.0f с" % ceilf(a["wait"]), hud.AMBER)
 	elif fs["damage"][3] >= 0.8:
 		hud.say("Пусковая разбита", hud.RED)
 	else:
 		launch = true
 
 func _gun() -> bool:
-	if loading > 0 or fs.is_empty() or sim.get_bot() or weapon == MISSILE:
+	if loading > 0 or fs.is_empty() or sim.get_bot() or weapon == MISSILE or weapon == ANTIRAD:
 		return false
 	var on := (flying and armed and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or Input.is_physical_key_pressed(KEY_ENTER) or Input.is_joy_button_pressed(0, JOY_BUTTON_A)
 	# Вслепую снаряд не попадёт: расчёт врёт на десятки метров. Радар включаем сами.
@@ -405,6 +460,9 @@ func _process(dt: float) -> void:
 	if shots_dir != "":
 		return
 	dt = minf(dt, 0.1)
+	if menu.visible: # время стоит, но рельеф строится
+		_view(0.0, false)
+		return
 	throttle = clampf(throttle + dt * 0.6 * (_axis(KEY_CTRL, KEY_SHIFT) + _joy(JOY_AXIS_TRIGGER_RIGHT) - _joy(JOY_AXIS_TRIGGER_LEFT)), 0, 1)
 	# Мышь: чем дальше от центра, тем быстрее поворот; у центра мёртвая зона, рядом с ней ход плавный.
 	var m := steer.normalized() * pow(clampf((steer.length() - 0.05) / 0.95, 0, 1), 1.5)
@@ -434,7 +492,7 @@ func _process(dt: float) -> void:
 	if fight and dt > 0:
 		if at_missile and not fs.get("incoming", false):
 			at_missile = false
-		sim.combat_command(launch, decoy, silent, radar, _gun(), weapon, at_missile)
+		sim.combat_command(launch, decoy, silent, radar, _gun(), weapon, at_missile, 0 if salvo_all else 1)
 		launch = false
 		decoy = false
 	var real: float = sim.advance(dt, WARPS[warp_i])
@@ -507,13 +565,20 @@ func _fight_view(dt: float) -> void:
 	fs = sim.combat_state()
 	if fs["overheated"]:
 		silent = false
+	var rockets := [0, 0]
 	for e in fs["events"]:
+		if e["kind"].begins_with("launch"): # залп — одно сообщение
+			rockets[e["side"]] += 1
+			if rockets[e["side"]] > 1: continue
 		_event(e)
+	if rockets[0] > 0: hud.say("Пуск, ракет: %d" % rockets[0], hud.GREEN)
+	if rockets[1] > 0: hud.say("Противник пустил ракеты: %d" % rockets[1], hud.RED)
 	fview.own = sim.ship_basis()
 	fview.update(fs, dt)
 	hud.fight = fs
 	hud.weapon = weapon
 	hud.hold = hold
+	hud.salvo_all = salvo_all
 
 func _event(e: Dictionary) -> void:
 	var me: bool = e["side"] == 0
@@ -523,7 +588,7 @@ func _event(e: Dictionary) -> void:
 		if Time.get_ticks_msec() - shell_t < 1500: return
 		shell_t = Time.get_ticks_msec()
 	_log("бой: %s %s %.0f" % ["игрок" if me else "противник", e["kind"], v])
-	if e["kind"] == "launch": # чтобы по журналу было понятно, как наводились
+	if e["kind"].begins_with("launch"): # чтобы по журналу было понятно, как наводились
 		_log("     дистанция %.0f, противник: %s, его расчёт ошибается на %.0f м; тишина %s, запас %.1f км/с, холодный газ %.0f %%" % [fs["foe_true"].length(),
 			["не видит нас", "видит сам", "видит радаром"][fs["seen"]], fs["seen_off"], fs["silent"], sim.telemetry()["delta_v"] / 1000.0, fs["cold_gas"] * 100])
 	match e["kind"]:
@@ -531,7 +596,11 @@ func _event(e: Dictionary) -> void:
 			if me: hud.say("Радар противника нашёл вас: тихий режим от радара не прячет", hud.RED)
 		"contact": if me: hud.say("Противник обнаружен: %s" % _len(v), hud.GREEN)
 		"lost": if me: hud.say("Противник потерян", hud.AMBER)
-		"launch": hud.say("Ракета пошла, осталось %d" % v if me else "Противник пустил ракету", hud.GREEN if me else hud.RED)
+		"stunned":
+			hud.say("Импульс! Управление отключено на %.0f с" % v if me else "Противник оглушён на %.0f с" % v, hud.RED if me else hud.GREEN)
+			fview.flash(pos, 160, 0.7, Color(0.8, 0.5, 1.0))
+			if me: shake = 1.0
+		"pulse_gun": if not me and fs["foe_true"].length() < 30000: hud.say("Противник стреляет импульсной пушкой: уходите вбок", hud.RED)
 		"decoy": hud.say("Ловушка, осталось %d" % v if me else "Противник выпустил ловушку", hud.GREEN if me else hud.AMBER)
 		"fooled": if me: hud.say("Ракета пошла на ловушку", hud.GREEN)
 		"resisted": if me: hud.say("Ловушка не сработала: мешает работающий двигатель" if v > 0 else "Ловушка не сработала, бросайте ещё", hud.RED)
@@ -542,14 +611,14 @@ func _event(e: Dictionary) -> void:
 			if not me and throttle > 0: hud.say("Ракета прошла: снимите тягу (X), V и тяга — вернуться", hud.AMBER)
 			hud.say("Наша ракета промахнулась" if me else "Ракета противника промахнулась", hud.AMBER if me else hud.GREEN)
 		"ground": if me: hud.say("Наша ракета ударилась о рельеф", hud.AMBER)
-		"overheat": if me: hud.say("Перегрев! Тихий режим закончился", hud.RED)
+		"overheat": hud.say("Перегрев! Тихий режим недоступен, пока не остынете" if me else "Противник перегрет: в тишине ему не спрятаться", hud.RED if me else hud.GREEN)
 		"debris":
 			hud.say("КАЗ сбил ракету, корабль задели обломки" if me else "Попадание: противника задели обломки", hud.RED if me else hud.GREEN)
 			fview.flash(pos, 220, 1.2, Color(1, 0.8, 0.55))
 			if me: shake = 1.0
 		"gun": if not me and not fs["foe_live"]: hud.say("Вспышка: противник стреляет из рельсотрона", hud.RED)
 		"shotdown":
-			hud.say("Ракета сбита: %s" % ["рельсотрон", "лазер", "автопушка"][int(v)] if me else "Противник сбил нашу ракету", hud.GREEN if me else hud.AMBER)
+			hud.say("Ракета сбита: %s" % catalog["weapons"][int(v)]["name"].to_lower() if me else "Противник сбил нашу ракету", hud.GREEN if me else hud.AMBER)
 			fview.flash(pos, 200, 0.8, Color(1, 0.8, 0.5))
 		"burst": if not me: hud.say("Противник бьёт из автопушки", hud.RED)
 		"shell":
@@ -600,12 +669,12 @@ func _hud(d: Dictionary, b: Basis) -> void:
 		hud.message = "" if shots_dir != "" else "Ведёт бот (B — взять управление)"
 	var w: int = fs.get("winner", -1)
 	if w >= 0 and st == 0:
-		hud.message = ["Победа! R — новый бой", "Корабль потерян. R — новый бой", "Разошлись: бой окончен. R — новый бой"][w]
+		hud.message = ["Победа! R — ещё раз, Esc — меню", "Корабль потерян. R — ещё раз, Esc — меню", "Разошлись: бой окончен. R — ещё раз, Esc — меню"][w]
 	if st != last_status:
 		last_status = st
 		_log("статус %d, удар %.1f м/с, ущелье %.0f м" % [st, d["impact_speed"], d.get("canyon_s", 0.0)])
 	if not flying and shots_dir == "" and hud.message == "":
-		hud.message = "Щёлкните мышью, чтобы управлять. Esc — выход"
+		hud.message = "Щёлкните мышью, чтобы управлять. Esc — меню"
 	if loading > 0 and shots_dir == "":
 		hud.message = "Строю рельеф: осталось %d участков" % sim.pending()
 	hud.queue_redraw()
@@ -647,6 +716,13 @@ func _shots() -> void:
 	if only == "" or only.contains("b"):
 		await _fight_shots()
 		await _gun_shots()
+	if only == "" or only.contains("m"):
+		menu.visible = true
+		menu._pick(1, 2)
+		hud.visible = false
+		for i in 4: await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("%s/menu.png" % shots_dir)
 	get_tree().quit()
 
 # Бой бота с ботом; снимаем первые кадры, где случилось нужное.
@@ -694,11 +770,11 @@ func _fight_shots() -> void:
 
 # Выстрелы игрока крупным планом: рельсотрон с 20 км, лазер по ракете, автопушка с 3,5 км.
 func _gun_shots() -> void:
-	for p in [[RAIL, 5000.0, "b7_gun"], [LASER, 5000.0, "b8_laser"], [CANNON, 21500.0, "b9_cannon"]]:
+	for p in [[RAIL, 5000.0, "b7_gun", 0], [LASER, 5000.0, "b8_laser", 1], [CANNON, 21500.0, "b9_cannon", 1], [HEAVY, 15000.0, "bh_heavy", 0], [PULSE, 15000.0, "bp_pulse", 0]]:
 		fight = true
 		_restart()
 		sim.reset_canyon(p[1], 6000)
-		sim.combat_start(cfg.get("combat", {}), 7)
+		sim.combat_start(cfg.get("combat", {}), 7, {"hull": p[3], "weapons": [p[0]]}, catalog["presets"][3])
 		sim.set_bot(false)
 		chase = false
 		weapon = p[0]
@@ -706,13 +782,13 @@ func _gun_shots() -> void:
 		var fired := false
 		for i in 3600:
 			sim.set_controls(Vector3.ZERO, Vector3.ZERO, 0.0, true, hold, true)
-			sim.combat_command(false, false, false, true, i > 60 and (weapon != LASER or (fs["aim_missile"] and fs["aim_ok"])), weapon, false)
+			sim.combat_command(false, false, false, true, i > 60 and (weapon != LASER or (fs["aim_missile"] and fs["aim_ok"])), weapon, false, 1)
 			sim.advance(1.0 / 30, 1)
 			_fight_view(1.0 / 30)
-			if i > 100 and (fs["slugs"].size() > 0 if weapon == RAIL else fs["my_beam"] and fs["aim_heat"] > 0.4 if weapon == LASER else fs["shells"].size() > 40):
+			if i > 100 and (fs["slugs"].size() > 0 if weapon == RAIL else fs["pulses"].size() > 0 if weapon == PULSE else fs["my_beam"] and (weapon == HEAVY or fs["aim_heat"] > 0.4) if weapon == LASER or weapon == HEAVY else fs["shells"].size() > 40):
 				fired = true
 				break
-		if weapon == RAIL:
+		if weapon == RAIL or weapon == PULSE:
 			sim.advance(0.1, 1)
 		shake = 0.0
 		for i in 400:

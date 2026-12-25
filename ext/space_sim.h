@@ -32,10 +32,11 @@ public:
     void reset_canyon(double s_along, double altitude);
 
     // Бой. Команды копятся до ближайшего шага.
-    void combat_start(const godot::Dictionary& cfg, int seed);
+    void combat_start(const godot::Dictionary& cfg, int seed, const godot::Dictionary& mine, const godot::Dictionary& his); // комплекты: {hull, weapons}
+    godot::Dictionary catalog() const; // корпуса, оружие и готовые наборы для меню
     void combat_stop() { fight.reset(); }
     bool in_combat() const { return fight != nullptr; }
-    void combat_command(bool launch, bool decoy, bool silent, bool radar, bool fire, int weapon, bool at_missile);
+    void combat_command(bool launch, bool decoy, bool silent, bool radar, bool fire, int weapon, bool at_missile, int salvo);
     godot::Dictionary combat_state(); // только то, что видит игрок; события отдаются один раз
     double max_warp() const { return fight ? fight->maxWarp() : 1e9; }
 

@@ -13,6 +13,7 @@ var hold := 0
 var weapon := 0
 var steer := Vector2.ZERO # отклонение мыши
 var steering := false
+var salvo_all := true
 var fight := {} # пусто — боя нет
 var feed := [] # [текст, цвет, время появления]
 const GREEN := Color(0.55, 1.0, 0.7)
@@ -23,10 +24,11 @@ const HELP_FIGHT := """Бой
 Двигатель выдаёт вас за 250 км, но путь непредсказуем. Без тяги на виду вас достанет рельсотрон.
 В тихом режиме (G) вас видно только с 15 км, но копится тепло. Радар видит и тихий корабль до 120 км.
 Пропав, смените курс: ракета найдёт вас, если расчёт противника ошибся меньше чем на 4 км.
-1 Рельсотрон — дальний бой по цели без тяги, до 60 км, перезарядка 12 с
-2 Лазер — взрывает ракеты ближе 8 км, заряда хватает на две-три подряд
-3 Автопушка — ближний бой, лучше ближе 3 км; по ракетам нужна длинная очередь
-4 Ракеты — залп из нескольких пробивает защиту лучше одиночных пусков
+Клавиши 1–4 — установленное оружие, список справа внизу. Ещё раз на ракеты: залпом или по одной.
+Рельсотрон — цель без тяги, до 60 км. Импульсная пушка — до 25 км, отключает управление на 3 с.
+Тяжёлый лазер — до 25 км, не промахивается. Любой лазер греет: перегретый не спрячется в тишине.
+Лазер — взрывает ракеты ближе 8 км: две одновременно отобьёт, от трёх уклоняйтесь.
+Автопушка — ближе 3 км. Противорадарная ракета летит на включённый радар, ловушек не замечает.
 T — нос на цель оружия, Tab — целиться в корабль или в ракету
 Пробел — нос поперёк ракеты: полная тяга (Z) в последние 5 секунд уводит от неё
 V — нос против скорости относительно противника (тяга гасит её)
@@ -41,7 +43,7 @@ W/S вверх/вниз, A/D влево/вправо, H/N вперёд/наза�
 5 нос по скорости, 6 против скорости, 7 вверх, 0 или движение мыши — сам
 K — гашение вращения, O — скорость: поверхность / орбита, . и , — ускорение времени
 R — заново, M — бой / свободный полёт, F1 — скрыть подсказку, F11 — весь экран
-Esc — отпустить мышь, ещё раз — выход"""
+Esc — меню, выбор корабля и оружия"""
 
 func _text(p: Vector2, s: String, c := GREEN, size := 18) -> void:
 	draw_string(get_theme_default_font(), p, s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, c)
@@ -92,20 +94,45 @@ func _bar(p: Vector2, w: float, k: float, c: Color) -> void:
 	draw_rect(Rect2(p, Vector2(w, 10)), Color(1, 1, 1, 0.15))
 	draw_rect(Rect2(p, Vector2(w * clampf(k, 0, 1), 10)), c)
 
-const WEAPONS := ["Рельсотрон", "Лазер", "Автопушка", "Ракеты"]
+enum { RAIL, LASER, CANNON, MISSILE, PULSE, HEAVY, ANTIRAD } # как в ядре
 
 func _wait(t: float) -> String:
 	return "" if t <= 0 else " (%.0f с)" % ceilf(t)
 
 func _ready_to_fire(s: Dictionary) -> bool:
-	return s["slugs_left"] > 0 and s["gun_reload"] <= 0 if weapon == 0 else not s["drained"] if weapon == 1 else s["rounds_left"] > 0
+	var a := _arm(s)
+	return a["left"] > 0 and a["wait"] <= 0 and not a["drained"]
+
+func _arm(s: Dictionary) -> Dictionary:
+	for a in s["arms"]:
+		if a["weapon"] == weapon:
+			return a
+	return s["arms"][0]
+
+func _rocket() -> bool:
+	return weapon == MISSILE or weapon == ANTIRAD
+
+# Строка боезапаса: сколько осталось и когда будет готово.
+func _left(a: Dictionary) -> String:
+	var w: int = a["weapon"]
+	if w == MISSILE or w == ANTIRAD:
+		if a["left"] <= 0: return "нет"
+		var mode := "залп" if salvo_all else "по одной"
+		return "%d, %s" % [a["left"], "%s %d" % [mode, a["loaded"]] if a["loaded"] > 0 else "зарядка %.0f с" % ceilf(a["wait"])]
+	if a["charge"] >= 0:
+		return "%.0f %%%s" % [a["charge"] * 100, ", копится" if a["drained"] else ""]
+	return "%d%s" % [a["left"], _wait(a["wait"])]
 
 # Что мешает выстрелить из выбранного оружия.
 func _weapon_state(s: Dictionary, dist: float, live: bool) -> String:
-	if weapon == 3:
+	if weapon == ANTIRAD:
+		return "Радар противника включён: ПУСК" if s["painted"] else "Ждите, пока он включит радар"
+	if weapon == MISSILE:
 		return "Дальность для пуска: %s" % ("далеко" if dist > 40000 else "хорошая" if dist < 30000 else "средняя")
-	if weapon == 1 and s["drained"]:
+	if _arm(s)["drained"]:
 		return "Лазер разряжен"
+	if _arm(s)["left"] <= 0:
+		return "Снаряды кончились"
 	if s["aim_dist"] > s["gun_range"]:
 		return "%s далеко, нужно до %s" % ["Ракета" if s["aim_missile"] else "Цель", _km(s["gun_range"])]
 	if not s["aim_ok"]:
@@ -114,11 +141,16 @@ func _weapon_state(s: Dictionary, dist: float, live: bool) -> String:
 		return "По ракете: ОГОНЬ"
 	if not live:
 		return "Цель не видно, радар Y"
-	if weapon == 0 and s["foe_burning"]:
+	if (weapon == RAIL or weapon == PULSE) and s["foe_burning"] and s["foe_stun"] <= 0:
 		return "Цель маневрирует, промах вероятен"
-	if weapon == 2 and dist > 5000:
+	if weapon == CANNON and dist > 5000:
 		return "Далеко для точной очереди"
 	return "По кораблю: ОГОНЬ"
+
+func _key(s: Dictionary, w: int) -> int:
+	for i in s["arms"].size():
+		if s["arms"][i]["weapon"] == w: return i + 1
+	return 0
 
 func _draw_fight() -> void:
 	var s := fight
@@ -154,10 +186,10 @@ func _draw_fight() -> void:
 		var ty := clampf(p.y, 60, size.y - 80)
 		_text(Vector2(tx, ty), "Противник %s" % _km(dist), c, 16)
 		if live:
-			_text(Vector2(tx, ty + 19), "%s, сближение %+.0f м/с" % ["маневрирует" if s["foe_burning"] else "без тяги", s["foe_closing"]], c, 14)
+			_text(Vector2(tx, ty + 19), "%s, сближение %+.0f м/с" % ["ОГЛУШЁН %.0f с" % ceilf(s["foe_stun"]) if s["foe_stun"] > 0 else "маневрирует" if s["foe_burning"] else "без тяги", s["foe_closing"]], c, 14)
 		else:
 			_text(Vector2(tx, ty + 19), "расчёт, не видно %.0f с, ошибка до %s" % [s["foe_age"], _km(s["foe_error"])], c, 14)
-	if s["winner"] < 0 and weapon < 3 and s["aim_dist"] < s["gun_range"] and (weapon != 1 or s["aim_missile"] or live):
+	if s["winner"] < 0 and not _rocket() and s["aim_dist"] < s["gun_range"] and ((weapon != LASER and weapon != HEAVY) or s["aim_missile"] or live):
 		# Куда навести нос: снаряд попадёт, если цель не даст тягу. Лазер бьёт прямо в цель.
 		var aw: Vector3 = cam.global_position + s["aim"] * 1000.0
 		if not cam.is_position_behind(aw):
@@ -167,11 +199,12 @@ func _draw_fight() -> void:
 			draw_circle(ap, 1.5, ac)
 			if s["aim_missile"]:
 				draw_arc(ap, 13, 0, TAU, 28, ac, 2, true)
-				if weapon == 1 and s["aim_heat"] > 0: # сколько осталось до взрыва
+				if weapon == LASER and s["aim_heat"] > 0: # сколько осталось до взрыва
 					draw_arc(ap, 19, -PI / 2, -PI / 2 + TAU * s["aim_heat"], 32, AMBER, 4, true)
 				_text(ap + Vector2(-62, -26), "СБИТЬ РАКЕТУ", ac, 15)
 	var soon := 1e9
 	var coming := 0
+	var antirad := 0
 	for m in s["missiles"]:
 		var at := _place(m["pos"])
 		var p: Vector2 = at[0]
@@ -180,6 +213,7 @@ func _draw_fight() -> void:
 		if not m["mine"]:
 			mc = Color(RED, 0.4) if m["fooled"] else RED # обманутая ракета больше не цель
 			if not m["fooled"]: coming += 1
+			if m["antirad"]: antirad += 1
 			if tgo > 0 and not m["fooled"]: soon = minf(soon, tgo)
 		if at[1]:
 			draw_polyline(PackedVector2Array([p + Vector2(0, -9), p + Vector2(8, 6), p + Vector2(-8, 6), p + Vector2(0, -9)]), mc, 2, true)
@@ -194,14 +228,16 @@ func _draw_fight() -> void:
 		draw_rect(Rect2(size.x / 2 - w / 2 - 14, 18, w + 28, 40), Color(0.35, 0, 0, 0.7))
 		# Что делать прямо сейчас. Одну-две ракеты встречает лазер, от остальных ловушка и рывок.
 		var tip := ""
-		var beam: bool = not s["drained"] and s["charge"] > 0.3 and coming < 3
-		if beam and soon < 10 and (weapon == 1 or soon > 3.5):
-			if weapon != 1: tip = "ЛАЗЕР (2), НОС НА РАКЕТУ (T)"
+		var beam: bool = s["has_laser"] and not s["drained"] and s["charge"] > 0.3 and coming < 3
+		if antirad > 0 and s["radar"]:
+			tip = "ИДЁТ НА РАДАР: ВЫКЛЮЧИТЕ (Y) И МЕНЯЙТЕ КУРС"
+		elif beam and soon < 10 and (weapon == LASER or soon > 3.5):
+			if weapon != LASER: tip = "ЛАЗЕР (%d), НОС НА РАКЕТУ (T)" % _key(s, LASER)
 			elif not s["my_beam"] and s["aim_ok"]: tip = "ОГОНЬ ЛАЗЕРОМ (ЛЕВАЯ КНОПКА)"
 			elif not s["my_beam"]: tip = "НОС НА РАКЕТУ (T), ОГОНЬ ПО МЕТКЕ"
 		elif soon < 5.5:
 			tip = "РЫВОК: ПОЛНАЯ ТЯГА (Z)" if hold == 5 else "НОС ПОПЕРЁК (ПРОБЕЛ) И ПОЛНАЯ ТЯГА (Z)"
-		elif soon < 9 and s["decoys_left"] > 0 and s["decoy_wait"] <= 0:
+		elif soon < 9 and coming > antirad and s["decoys_left"] > 0 and s["decoy_wait"] <= 0:
 			tip = "СНИМИТЕ ТЯГУ (X) И БРОСАЙТЕ ЛОВУШКУ (F)" if s["throttle"] > 0 else "БРОСАЙТЕ ЛОВУШКУ (F)"
 		elif soon < 9:
 			tip = "НОС ПОПЕРЁК РАКЕТЫ (ПРОБЕЛ), ЖДИТЕ"
@@ -217,6 +253,13 @@ func _draw_fight() -> void:
 		var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
 		draw_rect(Rect2(size.x / 2 - w / 2 - 14, 18, w + 28, 40), Color(0.35, 0, 0, 0.7))
 		_text(Vector2(size.x / 2 - w / 2, 45), t, RED, 22)
+
+	if s["stun"] > 0:
+		var f := get_theme_default_font()
+		var t := "УПРАВЛЕНИЕ ОТКЛЮЧЕНО: %.1f с" % s["stun"]
+		var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
+		draw_rect(Rect2(size.x / 2 - w / 2 - 14, size.y * 0.4 - 34, w + 28, 48), Color(0.2, 0, 0.35, 0.8))
+		_text(Vector2(size.x / 2 - w / 2, size.y * 0.4), t, Color(0.85, 0.65, 1.0), 30)
 
 	# Свой корабль
 	var x := size.x - 342
@@ -242,15 +285,14 @@ func _draw_fight() -> void:
 		know = "Противник вас потерял, ошибка %s" % _km(off)
 		kc = GREEN
 	_text(Vector2(x, y + 22), know, kc, 15)
-	var left := ["%d%s" % [s["slugs_left"], _wait(s["gun_reload"])], "заряд %.0f %%%s" % [s["charge"] * 100, ", копится" if s["drained"] else ""],
-		"%d" % s["rounds_left"], "%d%s" % [s["missiles_left"], _wait(s["reload"])]]
-	for i in 4:
-		var on := i == weapon
+	for i in s["arms"].size():
+		var a: Dictionary = s["arms"][i]
+		var on: bool = a["weapon"] == weapon
 		if on:
 			draw_rect(Rect2(x - 6, y + 206 + i * 22, 308, 21), Color(1, 1, 1, 0.13))
 		var wc := Color.WHITE if on else Color(GREEN, 0.75)
-		_text(Vector2(x, y + 222 + i * 22), "%d  %s" % [i + 1, WEAPONS[i]], wc, 15)
-		_text(Vector2(x + 150, y + 222 + i * 22), left[i], wc, 15)
+		_text(Vector2(x, y + 222 + i * 22), "%d  %s%s" % [i + 1, a["name"], " x%d" % a["count"] if a["count"] > 1 else ""], wc, 15)
+		_text(Vector2(x + 186, y + 222 + i * 22), _left(a), wc, 15)
 	if s["winner"] < 0:
 		var st := _weapon_state(s, dist, live)
 		_text(Vector2(x, y + 312), st, GREEN if st.ends_with("ОГОНЬ") or st.ends_with("хорошая") else AMBER, 15)

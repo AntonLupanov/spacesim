@@ -2,6 +2,7 @@
 #include "sim.h"
 #include <deque>
 #include <random>
+#include <vector>
 
 namespace sim {
 // Бой двух кораблей у Энцелада. Правила одни для всех: игрок и противник видят только то, что дают их сканеры.
@@ -17,8 +18,11 @@ struct CombatParams {
     double coldGasG = 0.25;          // маневровые в тихом режиме
     double coldGasDv = 150;          // м/с, запас холодного газа: бесконечно сползать в тишине нельзя
     double coldGasRefill = 3;        // м/с за секунду: вне тихого режима запас пополняется из общего топлива
-    int missiles = 8, decoys = 8, kaz = 4;
-    int foeMissiles = -1, foeDecoys = -1; // у противника; -1 — столько же, сколько у игрока
+    int tubeLoad = 2;                // ракет на одну пусковую шахту, вместе с той, что уже в ней
+    double tubeReload = 40;          // с, перезарядка шахты
+    double salvoSpread = 250;        // м, на столько ракеты одного залпа расходятся от прямой на цель
+    int decoys = 8, kaz = 4;
+    int foeDecoys = -1;              // у противника; -1 — столько же, сколько у игрока
     double missileAccelG = 25, missileDv = 2700, missileClosing = 2200; // м/с
     double missileSpread = 0.07;     // разброс запаса ракет: исход манёвра не предрешён
     double missileBlind = 1.8;       // с до удара, когда ракета уже не успевает править курс: короткий рывок в этот миг уводит
@@ -32,30 +36,53 @@ struct CombatParams {
     double decoyRegain = 0.4;        // шанс, что ракета снова найдёт корабль, когда ловушка догорит раньше времени
     double debris = 0.35;            // урон обломками при сближении 2 км/с, растёт как квадрат скорости
     // Рельсотрон — дальний бой: быстрый точный снаряд против того, кто летит по инерции. Долго перезаряжается.
-    int slugs = 14;
+    int slugs = 10;                              // на одно орудие
     double slugSpeed = 10000, slugRange = 60000; // м/с и м
-    double slugReload = 12, slugScatter = 0.00015; // с; разброс, радиан
-    double slugHit = 12, slugDamage = 0.3;       // м; доля корпуса за попадание
+    double slugReload = 16, slugScatter = 0.00015; // с; разброс, радиан
+    double slugHit = 12, slugDamage = 0.25;       // м; доля корпуса за попадание
     double slugMissileHit = 8;                   // м, ближе снаряд сбивает ракету
     double slugHeat = 0.15, slugFlash = 3;       // тепло за выстрел; с, сколько выстрел выдаёт стрелка
     double gunCone = 0.05;                       // радиан, на столько ствол доворачивается сам
     // Лазер — защита вблизи: греет ракету, пока та не взорвётся. На весь залп заряда не хватает.
-    double laserRange = 8000, laserKill = 1.2;   // м; с облучения ракеты в упор (во второй половине дальности слабее)
+    double laserRange = 8000, laserKill = 1.1;   // м; с облучения ракеты в упор (во второй половине дальности слабее)
     double laserHull = 0.015;                    // доля корпуса за секунду
     double laserTime = 5, laserCharge = 25;      // с непрерывной работы; с полной зарядки
     double laserCone = 0.6;                      // радиан, поворотная башня
-    double laserHeat = 0.03;                     // тепло за секунду
+    double laserHeat = 0.03;                     // тепло стрелка за секунду
+    double laserWarm = 0.06;                     // тепло цели за секунду: горячий корабль не спрячется в тишине
+    // Тяжёлый лазер: не промахивается, греет корабль, но по ракетам наводится слишком медленно.
+    double heavyRange = 25000, heavyHull = 0.06, heavyWarm = 0.15; // м; доля корпуса и тепла цели за секунду
+    double heavyTime = 4, heavyCharge = 25;      // с работы; с полной зарядки
+    double heavyCone = 0.05, heavyHeat = 0.05;   // радиан; тепло стрелка за секунду
+    // Импульсная пушка: урона почти нет, но попадание на время отключает всё управление кораблём.
+    int pulses = 10;                             // на одно орудие
+    double pulseSpeed = 4000, pulseRange = 25000, pulseReload = 10, pulseScatter = 0.0003;
+    double pulseHit = 25, pulseStun = 3;         // м; с
+    double pulseDamage = 0.02, pulseHeat = 0.1;
     // Автопушка — ближний бой: много снарядов с разбросом.
-    int rounds = 1200;
+    int rounds = 800;                            // на один ствол
     double shellSpeed = 2500, shellRange = 20000, shellRate = 20; // м/с, м, выстрелов в секунду
     double shellScatter = 0.004, shellHit = 10, shellDamage = 0.01; // радиан; м; доля корпуса
     double shellMissileHit = 0.8;                // м
     double shellCone = 0.08, shellHeat = 0.015;  // радиан; тепло за секунду
     double engineLoss = 0.5;                     // сколько тяги отнимает полностью разбитый двигатель
-    double reload = 4;               // с между пусками
     double escapeRange = 200000;     // м, дальше бой окончен
 };
-enum Weapon { RAIL, LASER, CANNON, MISSILE };
+enum Weapon { RAIL, LASER, CANNON, MISSILE, PULSE, HEAVY, ANTIRAD, WEAPONS };
+inline bool isMissile(int w) { return w == MISSILE || w == ANTIRAD; }
+// Места под оружие. Осевое — отдача идёт через центр масс; курсовое — у носа; шахта — для ракет.
+enum Mount { AXIAL, NOSE, TUBE, MOUNTS };
+inline int mountOf(int w) { return isMissile(w) ? TUBE : w == LASER || w == CANNON ? NOSE : AXIAL; }
+struct Hull { const char* name; int slots[MOUNTS]; double harm; }; // harm — какая доля урона проходит через броню
+extern const Hull HULLS[3]; // снайпер, штурмовик, ракетчик
+struct Loadout {
+    int hull = -1;
+    int count[WEAPONS] = {1, 1, 1, 2}; // по умолчанию всего понемногу: такой корабль есть только в тестах
+    // Лишнее и несовместимое с местами корпуса отбрасывается.
+    static Loadout make(int hull, const std::vector<int>& weapons);
+};
+struct Preset { const char* name; const char* note; int hull; std::vector<int> weapons; };
+const std::vector<Preset>& presets();
 enum System { SYS_SENSOR, SYS_ENGINE, SYS_RADIATOR, SYS_LAUNCHER, SYS_COUNT };
 
 struct Track { // что сторона знает о противнике
@@ -70,47 +97,63 @@ struct Track { // что сторона знает о противнике
 };
 struct Command { // разовые команды и переключатели
     bool launch = false, decoy = false, silent = false, radar = false, fire = false;
-    int weapon = RAIL;       // чем стрелять по fire
+    int weapon = RAIL;       // чем стрелять по fire; по launch — вид ракет, всё остальное значит обычные
+    int salvo = 1;           // ракет в пуске; 0 — из всех заряженных шахт
     bool atMissile = false;  // рельсотрон и автопушка целятся в ближайшую ракету, а не в корабль
 };
+struct Tube { int type = MISSILE, left = 0; double wait = 0; }; // left — ракет вместе с той, что в шахте
 struct Fighter {
     Sim* ship = nullptr;
+    Loadout load;
+    std::vector<Tube> tubes;
+    double stun = 0; // с, сколько ещё не работает управление
     Track track;
     bool silent = false, radar = false, overheated = false, alive = true;
     double throttle = 0; // действительная тяга
     bool painted = false; // нас облучает радар противника
     bool strafe = false; // работают маневровые: путь не рассчитать
     double coldGas = 0; // сколько м/с холодного газа осталось
-    double heat = 0, reload = 0, hull = 1;
+    double heat = 0, hull = 1;
     double damage[SYS_COUNT] = {};
-    int missiles = 0, decoys = 0, kaz = 0, slugs = 0, rounds = 0;
-    double gunReload = 0, flash = 0, decoyWait = 0;
+    int decoys = 0, kaz = 0, slugs = 0, rounds = 0, pulses = 0;
+    double railWait[2] = {}, pulseWait[2] = {}; // перезарядка каждого осевого орудия
+    double gap = 0, flash = 0, decoyWait = 0;   // gap — пауза между выстрелами сдвоенного орудия
     double shellWait = 0, burst = -10; // с до следующего снаряда автопушки; когда стреляла в последний раз
-    double charge = 1;                 // заряд лазера
-    bool drained = false;              // разряжен полностью: ждём, пока накопится
+    double charge = 1, heavyCharge = 1;           // заряд лазеров
+    bool drained = false, heavyDrained = false;   // разряжен полностью: ждём, пока накопится
     bool beam = false;                 // луч включён
     Vec3 beamTo;                       // где он кончается
+
+    int missiles(int type) const { int n = 0; for (auto& x : tubes) if (x.type == type) n += x.left; return n; }
+    int loaded(int type) const { int n = 0; for (auto& x : tubes) n += x.type == type && x.left > 0 && x.wait <= 0; return n; }
+    double tubeWait(int type) const { double w = 1e9; for (auto& x : tubes) if (x.type == type && x.left > 0) w = std::min(w, x.wait); return w > 1e8 ? 0 : w; }
+    double harm() const { return load.hull < 0 ? 1 : HULLS[load.hull].harm; }
+    double gunWait(int w) const; // до готовности ближайшего осевого орудия
+    int ammo(int w) const;       // 1 у лазеров: патроны им не нужны
+    bool has(int w) const { return load.count[w] > 0 && ammo(w) > 0; }
 
     double signature = 0; // с какой дальности нас сейчас видно, м
 };
 struct Missile {
     int id = 0, owner = 0;
+    bool antirad = false;  // идёт только на включённый радар, ловушек не замечает
+    Vec3 apart;            // куда отходит от остальных ракет залпа
     State s;
     double dv = 0, age = 0, blind = 0, heat = 0; // heat: 1 — лазер взорвал
     bool burning = false, boost = true;
     int decoy = -1;        // номер ловушки, на которую отвлеклась
-    State lure;            // где эта ловушка; если она догорела, а ракета не поняла — где была бы
+    State lure;            // где эта ловушка; если она догорела, а ракета не поняла — где была бы. У противорадарной — где радар видели последний раз
     bool seen[2] = {};     // видят ли её стороны
     bool guided = false;   // есть ли сейчас цель
     double tgo = 1e9, closing = 0;
 };
 struct Decoy { int id = 0, owner = 0; State s; double left = 0; };
-struct Slug { int owner = 0; State s; double age = 0; bool shell = false; }; // shell — снаряд автопушки
+struct Slug { int owner = 0; State s; double age = 0; int weapon = RAIL; };
 struct Event { double t; int side; std::string kind; double value; Vec3 pos; };
 
 class Combat {
 public:
-    Combat(Sim& player, const CombatParams& p, uint32_t seed = 1);
+    Combat(Sim& player, const CombatParams& p, uint32_t seed = 1, const Loadout& mine = {}, const Loadout& his = {});
     CombatParams par;
     Sim enemy;
     Fighter f[2];
@@ -128,6 +171,8 @@ public:
     Vec3 aim(int side, int weapon = RAIL, bool atMissile = false) const; // куда стрелять, чтобы попасть в цель без тяги
     bool inCone(int side, int weapon, bool atMissile = false) const;     // доведёт ли ствол сам и достанет ли
     bool underFire(int side) const;    // видны ли летящие в нас снаряды
+    double range(int weapon) const;
+    double shotSpeed(int weapon) const;
     State predicted(int side) const;   // где, по расчёту стороны, сейчас противник
     bool lineOfSight(const Vec3& a, const Vec3& b) const;
     double maxWarp() const;
@@ -142,6 +187,8 @@ private:
     void sense(double dt);
     void moveMissiles(double dt);
     void shoot(int side, const Command& c, double dt);
+    void launch(int side, const Command& c);
+    void warm(int side, double heat);
     void moveSlugs(double dt);
     void hit(int side, const Missile& m, double speed);
     void say(int side, const char* kind, double v, const Vec3& pos) { events.push_back({t, side, kind, v, pos}); }
@@ -152,13 +199,14 @@ class Pilot {
 public:
     explicit Pilot(int side) : side(side) {}
     void control(const Combat& c, double dt, Input& in, Command& cmd);
+    void adapt(const Loadout& l); // выбирает стиль боя под оружие
     double reaction = 0;     // с, с такой задержкой доходят решения: у бота нет человеческого опоздания
     bool useGun = true;
     double gunRange = 35000, gunEvery = 12; // рельсотрон: м и с между выстрелами
     double cannonRange = 7000;             // м, ближе бьёт автопушкой
     double laserUse = 0.3;                 // доля остальных ракет, которые встречает лазером
     double weave = 0.6;                    // какую долю времени на виду смещается маневровыми, чтобы не поймать снаряд
-    int salvo = 1;                         // ракет в одном пуске
+    int salvo = 1;                         // ракет в одном пуске; 0 — из всех шахт
     double standoff = 6000; // м, до какой дистанции идёт в атаку
     double gentle = 0.2;     // тяга обычного маневрирования: полная за секунды унесла бы с орбиты
     bool chase = false;      // целенаправленно сближается и гасит скорость у цели, а не кружит
@@ -166,6 +214,7 @@ public:
     double cruise = 400;     // м/с, быстрее не летает: унесёт от спутника
     double decoyAt = 7;      // с до удара, когда начинает сбрасывать ловушки
     double skill = 1;        // доля ракет, от которых вовремя делает рывок
+    double salvoSkill = 0.8; // то же для залпа, который лазером не отбить
     double breakAt = 5;      // с до удара, когда начинает рывок поперёк
     double launchEvery = 40; // с между пусками
     double launchRange = 60000; // м, дальше ракеты не пускает
@@ -179,11 +228,12 @@ private:
     void decide(const Combat& c, double dt, Input& in, Command& cmd);
     int side;
     double sinceLaunch = 30, sinceDecoy = 100, burnLeft = 0, radarLeft = 0, lost = 0, quiet = 0;
-    bool calm = false;
+    bool calm = false, beaming = false;
     double pulse = 0, side2 = 1;
-    int left = 0; // ракет осталось в текущем залпе
     double gunIn = 0, jink = 0, fired = 0;
     Vec3 jinkDir;
+    int volley = 0;      // который по счёту залп по нам
+    double calmAt = -1e9; // когда последний раз уклонялись
     int threat = 0; // от какой ракеты уклоняемся: сторону выбираем один раз
     bool brake = false, hide = false;
     Vec3 burnDir;

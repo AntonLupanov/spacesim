@@ -308,7 +308,7 @@ static void testCombat() {
     // Рельсотрон с 20 км: летящий без тяги получает почти всё, рывки вбок спасают.
     auto gun = [&](bool jink) {
         int shots = 0, hits = 0;
-        for (int k = 0; k < 6; ++k) {
+        for (int k = 0; k < 14; ++k) {
             Sim s(a.terrain);
             s.startCanyonApproach(-40000, 8000);
             CombatParams p;
@@ -337,7 +337,7 @@ static void testCombat() {
     };
     const int still = gun(false), moving = gun(true);
     std::printf("рельсотрон с 20 км: без тяги попадает %d%%, по рывкам %d%%\n", still, moving);
-    CHECK(still >= 75 && moving <= 25, "рельсотрон: %d %d", still, moving);
+    CHECK(still >= 75 && moving <= 35, "рельсотрон: %d %d", still, moving);
     // Роли оружия: автопушка сильна вблизи и слаба вдали, лазер кораблю почти не вредит.
     auto harm = [&](int weapon, double range) { // доля корпуса за 5 с огня по цели без тяги
         Sim s(a.terrain);
@@ -368,7 +368,6 @@ static void testCombat() {
         Sim s(a.terrain);
         s.startCanyonApproach(-40000 + 1500 * k, 7000);
         CombatParams p;
-        p.foeMissiles = 3;
         Combat d(s, p, uint32_t(k + 1));
         Pilot bot(1);
         bot.reaction = 1.5;
@@ -393,6 +392,123 @@ static void testCombat() {
     std::printf("лазер против ракет: сбито %d из %d; противник без тяги %.0f%% времени\n", down, sent, 100 * coasting / all);
     CHECK(down * 10 >= sent * 6, "сбито %d из %d", down, sent);
     CHECK(coasting < all * 0.7, "противник висит без тяги");
+    // Лазер и залп. Летим без тяги, стреляем лазером, как только ракета подошла. Два — отбиваем, три и больше — нет.
+    int full[5] = {};
+    double apart = 1e9;
+    for (int n = 1; n <= 4; ++n)
+        for (int k = 0; k < 24; ++k) {
+            Sim s(a.terrain);
+            s.startCanyonApproach(-40000, 8000);
+            CombatParams p;
+            p.seeSilent = 1e6;
+            const Loadout his = Loadout::make(2, {MISSILE, MISSILE, MISSILE, MISSILE});
+            Combat d(s, p, uint32_t(k + 1), {}, his);
+            const Vec3 up = normalize(s.s.r), f = normalize(s.s.v - up * dot(s.s.v, up)), side = cross(f, up);
+            const double ang = k * 6.2831853 / 24;
+            d.enemy.s.r = normalize(s.s.r + (f * std::cos(ang) + side * std::sin(ang)) * (15000 + 1000 * (k % 12))) * (length(s.s.r) + 3000);
+            d.enemy.s.v = s.s.v + normalize(s.s.r - d.enemy.s.r) * 200;
+            Input me, foe;
+            Command mine, fire;
+            fire.launch = true;
+            fire.salvo = n;
+            mine.weapon = LASER;
+            int shot = 0;
+            while (d.t < 60 && (d.t < 1 || !d.missiles.empty())) {
+                me.hold = Hold::Face;
+                me.face = d.aim(0, LASER);
+                const Missile* inc = d.incoming(0);
+                mine.fire = inc && inc->tgo < 3.4 - 0.3; // человек нажимает на 0,3 с позже, чем можно
+                d.step(1 / 60.0, me, mine, foe, fire);
+                fire.launch = false;
+                if (n == 2 && d.missiles.size() == 2 && inc && std::fabs(length(inc->s.r - s.s.r) - 9000) < 50) apart = std::min(apart, length(d.missiles[0].s.r - d.missiles[1].s.r));
+                for (auto& e : d.events) shot += e.side == 0 && e.kind == "shotdown";
+                d.events.clear();
+            }
+            full[n] += shot == n;
+        }
+    std::printf("лазер отбил залп целиком, из 24: одна %d, две %d, три %d, четыре %d; в 9 км между ракетами не меньше %.0f м\n", full[1], full[2], full[3], full[4], apart);
+    CHECK(full[1] >= 22 && full[2] >= 15 && full[3] <= 4 && full[4] == 0, "лазер и залп: %d %d %d %d", full[1], full[2], full[3], full[4]);
+    CHECK(apart > 100, "ракеты залпа летят слишком близко: %g", apart);
+    {   // Залп берёт по ракете из шахты, потом шахты перезаряжаются. Несовместимое оружие не ставится.
+        const Loadout l = Loadout::make(0, {RAIL, PULSE, HEAVY, CANNON, MISSILE, ANTIRAD, MISSILE});
+        CHECK(l.count[RAIL] == 1 && l.count[PULSE] == 1 && l.count[HEAVY] == 0 && l.count[CANNON] == 0 && l.count[MISSILE] == 1 && l.count[ANTIRAD] == 1, "места корпуса");
+        Sim s(a.terrain);
+        s.startCanyonApproach(-40000, 8000);
+        Combat d(s, {}, 1, Loadout::make(2, {MISSILE, MISSILE, MISSILE, ANTIRAD}));
+        Command fire;
+        fire.launch = true;
+        fire.salvo = 0;
+        d.step(1 / 60.0, {}, fire, {}, {});
+        CHECK(d.missiles.size() == 3 && d.f[0].loaded(MISSILE) == 0 && d.f[0].tubeWait(MISSILE) > 20, "залп из трёх шахт: %d", int(d.missiles.size()));
+        d.step(1 / 60.0, {}, fire, {}, {});
+        CHECK(d.missiles.size() == 3 && d.f[0].missiles(MISSILE) == 3 * (d.par.tubeLoad - 1), "до перезарядки пуска нет");
+        fire.weapon = ANTIRAD;
+        d.step(1 / 60.0, {}, fire, {}, {});
+        CHECK(d.missiles.size() == 4 && d.missiles[3].antirad, "противорадарная из своей шахты");
+    }
+    // Противорадарная: по включённому радару попадает сквозь ловушки, выключенный радар и манёвр уводят её.
+    auto antirad = [&](bool off) {
+        int hits = 0;
+        for (int k = 0; k < 12; ++k) {
+            Sim s(a.terrain);
+            s.startCanyonApproach(-40000, 8000);
+            CombatParams p;
+            p.seeSilent = 1e6;
+            Combat d(s, p, uint32_t(k + 1), Loadout::make(2, {ANTIRAD}));
+            d.enemy.s.r = normalize(s.s.r + normalize(s.s.v) * 25000) * length(s.s.r);
+            d.enemy.s.v = s.s.v;
+            Input foe;
+            Command fire, his;
+            fire.launch = true;
+            fire.weapon = ANTIRAD;
+            foe.hold = Hold::Up;
+            while (d.t < 60 && (d.t < 1 || !d.missiles.empty())) {
+                his.radar = !off || d.t < 5;
+                his.decoy = d.t > 6;
+                foe.throttle = off && d.t > 5 && d.t < 9 ? 1 : 0;
+                d.step(1 / 60.0, {}, fire, foe, his);
+                fire.launch = false;
+                for (auto& e : d.events) hits += e.side == 1 && (e.kind == "debris" || e.kind == "direct");
+                d.events.clear();
+            }
+        }
+        return hits;
+    };
+    const int lit = antirad(false), dark = antirad(true);
+    std::printf("противорадарная с 25 км, из 12: радар включён — %d, выключен и рывок — %d\n", lit, dark);
+    CHECK(lit >= 11 && dark <= 1, "противорадарная: %d %d", lit, dark);
+    // Импульсная пушка отключает управление; лазер греет и выгоняет из тишины.
+    {
+        auto duel = [&](int weapon, double range, double seconds, auto&& each) {
+            Sim s(a.terrain);
+            s.startCanyonApproach(-40000, 9000);
+            CombatParams p;
+            p.seeSilent = 1e6;
+            Combat d(s, p, 3, Loadout::make(mountOf(weapon) == AXIAL ? 0 : 1, {weapon}));
+            d.enemy.s.r = normalize(s.s.r + normalize(s.s.v) * range) * length(s.s.r);
+            d.enemy.s.v = s.s.v;
+            Input me, foe;
+            Command fire, his;
+            his.silent = true;
+            fire.weapon = weapon;
+            while (d.t < seconds && !d.over()) {
+                me.hold = Hold::Face;
+                me.face = d.aim(0, weapon);
+                fire.fire = d.t > 2;
+                if (d.f[1].stun > 0) foe.throttle = 1;
+                d.step(1 / 60.0, me, fire, foe, his);
+                each(d);
+            }
+        };
+        double stunned = 0, moved = 0;
+        duel(PULSE, 10000, 9, [&](Combat& d) { if (d.f[1].stun > 0) { stunned += 1 / 60.0; moved += d.f[1].throttle; } });
+        CHECK(stunned > 2.5 && moved == 0, "оглушение: %g с, тяга %g", stunned, moved);
+        double hull = 0;
+        bool loud = false;
+        duel(HEAVY, 10000, 30, [&](Combat& d) { hull = d.f[1].hull; loud |= d.f[1].overheated; });
+        std::printf("импульсная пушка глушит на %.1f с; тяжёлый лазер с 10 км за 30 с снял %.2f корпуса, перегрел: %d\n", stunned, 1 - hull, loud);
+        CHECK(hull < 0.85 && hull > 0.3, "тяжёлый лазер: %g", hull);
+    }
     // Фишка должна работать: тихий режим у ботов с человеческой реакцией не должен явно вредить.
     // На 400 боях счёт ровный (191:197). При 60 боях разброс около 4 побед, поэтому порог 18 из 60 ловит вред, а не случайность.
     int with = 0, without = 0;

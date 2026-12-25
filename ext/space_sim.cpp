@@ -58,7 +58,42 @@ void SpaceSim::set_controls(const Vector3& stick, const Vector3& rcs, double thr
     input.surfaceFrame = surf;
 }
 
-void SpaceSim::combat_start(const Dictionary& c, int seed) {
+static const char* WEAPON_NAMES[sim::WEAPONS] = {"Рельсотрон", "Лазер", "Автопушка", "Ракеты", "Импульсная пушка", "Тяжёлый лазер", "Противорадарные"};
+
+Dictionary SpaceSim::catalog() const {
+    Array hulls, weapons, sets;
+    for (const auto& h : sim::HULLS) {
+        Array slots;
+        for (int n : h.slots) slots.push_back(n);
+        Dictionary x;
+        x["name"] = String::utf8(h.name);
+        x["slots"] = slots;
+        hulls.push_back(x);
+    }
+    for (int w = 0; w < sim::WEAPONS; ++w) {
+        Dictionary x;
+        x["name"] = String::utf8(WEAPON_NAMES[w]);
+        x["mount"] = sim::mountOf(w);
+        weapons.push_back(x);
+    }
+    for (const auto& p : sim::presets()) {
+        Array list;
+        for (int w : p.weapons) list.push_back(w);
+        Dictionary x;
+        x["name"] = String::utf8(p.name);
+        x["note"] = String::utf8(p.note);
+        x["hull"] = p.hull;
+        x["weapons"] = list;
+        sets.push_back(x);
+    }
+    Dictionary d;
+    d["hulls"] = hulls;
+    d["weapons"] = weapons;
+    d["presets"] = sets;
+    return d;
+}
+
+void SpaceSim::combat_start(const Dictionary& c, int seed, const Dictionary& mine, const Dictionary& his) {
     sim::CombatParams p;
     auto num = [&](const char* k, double& v) { if (c.has(k)) v = double(c[k]); };
     auto cnt = [&](const char* k, int& v) { if (c.has(k)) v = int(c[k]); };
@@ -111,17 +146,42 @@ void SpaceSim::combat_start(const Dictionary& c, int seed) {
     num("decoy_coast", p.decoyCoast);
     num("decoy_thrust", p.decoyThrust);
     num("decoy_regain", p.decoyRegain);
-    cnt("enemy_missiles", p.foeMissiles);
+    cnt("tube_load", p.tubeLoad);
+    num("tube_reload", p.tubeReload);
+    num("salvo_spread", p.salvoSpread);
     cnt("enemy_decoys", p.foeDecoys);
-    cnt("missiles", p.missiles);
+    num("laser_warm", p.laserWarm);
+    num("heavy_range", p.heavyRange);
+    num("heavy_hull", p.heavyHull);
+    num("heavy_warm", p.heavyWarm);
+    num("heavy_time", p.heavyTime);
+    num("heavy_charge", p.heavyCharge);
+    num("heavy_heat", p.heavyHeat);
+    cnt("pulses", p.pulses);
+    num("pulse_speed", p.pulseSpeed);
+    num("pulse_range", p.pulseRange);
+    num("pulse_reload", p.pulseReload);
+    num("pulse_hit", p.pulseHit);
+    num("pulse_stun", p.pulseStun);
+    num("pulse_heat", p.pulseHeat);
     cnt("decoys", p.decoys);
     cnt("kaz", p.kaz);
-    fight = std::make_unique<sim::Combat>(world, p, uint32_t(seed));
+    auto kit = [](const Dictionary& d) {
+        std::vector<int> w;
+        const Array a = d.get("weapons", Array());
+        for (int i = 0; i < a.size(); ++i) w.push_back(int(a[i]));
+        return sim::Loadout::make(int(d.get("hull", 0)), w);
+    };
+    const sim::Loadout own = kit(mine), foe = kit(his);
+    fight = std::make_unique<sim::Combat>(world, p, uint32_t(seed), own, foe);
     foe_pilot = sim::Pilot(1);
     my_pilot = sim::Pilot(0);
-    num("enemy_gun_every", foe_pilot.gunEvery);
     num("enemy_reaction", foe_pilot.reaction);
+    my_pilot.adapt(own);
+    foe_pilot.adapt(foe); // стиль боя по оружию; числа ниже, если они есть в файле, важнее
+    num("enemy_gun_every", foe_pilot.gunEvery);
     num("enemy_launch_every", foe_pilot.launchEvery);
+    num("enemy_salvo_skill", foe_pilot.salvoSkill);
     num("enemy_laser", foe_pilot.laserUse);
     num("enemy_weave", foe_pilot.weave);
     num("enemy_gun_range", foe_pilot.gunRange);
@@ -132,8 +192,9 @@ void SpaceSim::combat_start(const Dictionary& c, int seed) {
     num("enemy_throttle", foe_pilot.gentle);
     order = {};
 }
-void SpaceSim::combat_command(bool launch, bool decoy, bool silent, bool radar, bool fire, int weapon, bool at_missile) {
-    order.fire = fire && weapon != sim::MISSILE;
+void SpaceSim::combat_command(bool launch, bool decoy, bool silent, bool radar, bool fire, int weapon, bool at_missile, int salvo) {
+    order.fire = fire && !sim::isMissile(weapon);
+    order.salvo = salvo;
     order.weapon = weapon;
     order.atMissile = at_missile;
     order.launch |= launch;
@@ -157,14 +218,29 @@ Dictionary SpaceSim::combat_state() {
     d["radar"] = me.radar;
     d["hull"] = me.hull;
     d["signature"] = me.signature;
-    d["missiles_left"] = me.missiles;
+    Array arms; // установленное оружие по порядку клавиш: осевое, курсовое, ракеты
+    for (int w : {sim::PULSE, sim::RAIL, sim::HEAVY, sim::LASER, sim::CANNON, sim::MISSILE, sim::ANTIRAD}) {
+        if (!me.load.count[w]) continue;
+        const bool rocket = sim::isMissile(w), beam = w == sim::LASER || w == sim::HEAVY;
+        Dictionary x;
+        x["weapon"] = w;
+        x["name"] = String::utf8(WEAPON_NAMES[w]);
+        x["count"] = me.load.count[w];
+        x["left"] = me.ammo(w);
+        x["loaded"] = rocket ? me.loaded(w) : 0;
+        x["wait"] = rocket ? me.tubeWait(w) : beam || w == sim::CANNON ? 0.0 : me.gunWait(w);
+        x["charge"] = beam ? (w == sim::HEAVY ? me.heavyCharge : me.charge) : -1.0;
+        x["drained"] = w == sim::HEAVY ? me.heavyDrained : w == sim::LASER && me.drained;
+        arms.push_back(x);
+    }
+    d["arms"] = arms;
+    d["stun"] = me.stun;
+    d["foe_stun"] = me.track.live ? foe.stun : 0.0;
+    d["has_laser"] = me.load.count[sim::LASER] > 0;
     d["decoys_left"] = me.decoys;
     d["kaz"] = me.kaz;
-    d["slugs_left"] = me.slugs;
-    d["gun_reload"] = me.gunReload;
     d["decoy_wait"] = me.decoyWait;
     d["cold_gas"] = c.par.coldGasDv > 0 ? std::max(0.0, me.coldGas) / c.par.coldGasDv : 0.0;
-    d["rounds_left"] = me.rounds;
     d["charge"] = me.charge;
     d["drained"] = me.drained;
     // Что противник знает о нас. seen: 0 — не видит, 1 — видит сам, 2 — видит радаром.
@@ -176,25 +252,28 @@ Dictionary SpaceSim::combat_state() {
     const Vec3 lead = c.aim(0, order.weapon, order.atMissile);
     d["aim"] = gv(b.toFixed(lead, world.t));
     const sim::Missile* inc = c.incoming(0);
-    d["aim_missile"] = inc && (order.atMissile || order.weapon == sim::LASER);
+    const bool at_inc = inc && ((order.atMissile && order.weapon != sim::HEAVY && !sim::isMissile(order.weapon)) || order.weapon == sim::LASER);
+    d["aim_missile"] = at_inc;
     d["incoming"] = inc != nullptr;
     d["aim_heat"] = inc ? inc->heat : 0.0;
-    d["aim_dist"] = sim::length((inc && (order.atMissile || order.weapon == sim::LASER) ? inc->s.r : c.predicted(0).r) - world.s.r);
-    d["aim_ok"] = order.weapon != sim::MISSILE && c.inCone(0, order.weapon, order.atMissile);
-    d["gun_range"] = order.weapon == sim::LASER ? c.par.laserRange : order.weapon == sim::CANNON ? c.par.shellRange : c.par.slugRange;
+    d["aim_dist"] = sim::length((at_inc ? inc->s.r : c.predicted(0).r) - world.s.r);
+    d["aim_ok"] = !sim::isMissile(order.weapon) && c.inCone(0, order.weapon, order.atMissile);
+    d["gun_range"] = c.range(order.weapon);
     d["under_fire"] = c.underFire(0);
-    PackedVector3Array shots, shells; // пары точек: снаряд и хвост следа
+    PackedVector3Array shots, shells, pulses; // пары точек: снаряд и хвост следа
     for (const auto& g : c.slugs) {
-        if (g.shell) {
+        if (g.weapon == sim::CANNON) {
             shells.push_back(at(g.s.r));
             shells.push_back(at(g.s.r - (g.s.v - world.s.v) * std::min(g.age, 0.03)));
             continue;
         }
-        shots.push_back(at(g.s.r));
-        shots.push_back(at(g.s.r - (g.s.v - world.s.v) * std::min(g.age, 0.06)));
+        PackedVector3Array& to = g.weapon == sim::PULSE ? pulses : shots;
+        to.push_back(at(g.s.r));
+        to.push_back(at(g.s.r - (g.s.v - world.s.v) * std::min(g.age, 0.06)));
     }
     d["slugs"] = shots;
     d["shells"] = shells;
+    d["pulses"] = pulses;
     PackedVector3Array beams; // пары точек: наш луч, луч противника; нет луча — нет и пары
     for (int i = 0; i < 2; ++i)
         if (c.f[i].beam) {
@@ -203,7 +282,6 @@ Dictionary SpaceSim::combat_state() {
         }
     d["beams"] = beams;
     d["my_beam"] = me.beam;
-    d["reload"] = me.reload;
     PackedFloat32Array dmg;
     for (double x : me.damage) dmg.push_back(float(x));
     d["damage"] = dmg;
@@ -237,6 +315,7 @@ Dictionary SpaceSim::combat_state() {
         x["pos"] = at(m.s.r);
         x["mine"] = m.owner == 0;
         x["burning"] = m.burning;
+        x["antirad"] = m.antirad;
         const Vec3 r = (m.owner == 0 ? p.r : world.s.r) - m.s.r, v = (m.owner == 0 ? p.v : world.s.v) - m.s.v;
         const double cl = -sim::dot(v, sim::normalize(r));
         x["fooled"] = m.owner == 1 && m.decoy >= 0;
@@ -250,7 +329,7 @@ Dictionary SpaceSim::combat_state() {
     Array ev;
     for (const auto& e : fight->events) {
         // Чужие дела игрок узнаёт, только если видит противника.
-        if (e.side == 1 && !(k.live || e.kind == "debris" || e.kind == "direct" || e.kind == "destroyed" || e.kind == "crash" || e.kind == "decoyed" || e.kind == "slug" || e.kind == "shell" || e.kind == "gun" || e.kind == "shotdown" || e.kind == "miss")) continue;
+        if (e.side == 1 && !(k.live || e.kind == "debris" || e.kind == "direct" || e.kind == "destroyed" || e.kind == "crash" || e.kind == "decoyed" || e.kind == "slug" || e.kind == "shell" || e.kind == "gun" || e.kind == "pulse_gun" || e.kind == "stunned" || e.kind == "shotdown" || e.kind == "miss")) continue;
         Dictionary x;
         x["side"] = e.side;
         x["kind"] = String::utf8(e.kind.c_str());
@@ -281,7 +360,7 @@ sim::Vec3 SpaceSim::fight_nose() {
         if (sim::length(n) < 0.05) n = sim::cross(l, up);
         return sim::normalize(n);
     }
-    const double range = order.weapon == sim::CANNON ? fight->par.shellRange : fight->par.slugRange;
+    const double range = sim::isMissile(order.weapon) ? 0 : fight->range(order.weapon);
     return order.atMissile || order.weapon == sim::LASER || sim::length(to) < range ? fight->aim(0, order.weapon, order.atMissile) : to; // вблизи сразу в точку упреждения
 }
 
@@ -704,10 +783,11 @@ void SpaceSim::_bind_methods() {
     ClassDB::bind_method(D_METHOD("cached"), &SpaceSim::cached);
     ClassDB::bind_method(D_METHOD("pending"), &SpaceSim::pending);
     ClassDB::bind_method(D_METHOD("ship_offset"), &SpaceSim::ship_offset);
-    ClassDB::bind_method(D_METHOD("combat_start", "config", "seed"), &SpaceSim::combat_start);
+    ClassDB::bind_method(D_METHOD("combat_start", "config", "seed", "mine", "his"), &SpaceSim::combat_start);
     ClassDB::bind_method(D_METHOD("combat_stop"), &SpaceSim::combat_stop);
     ClassDB::bind_method(D_METHOD("in_combat"), &SpaceSim::in_combat);
-    ClassDB::bind_method(D_METHOD("combat_command", "launch", "decoy", "silent", "radar", "fire", "weapon", "at_missile"), &SpaceSim::combat_command);
+    ClassDB::bind_method(D_METHOD("combat_command", "launch", "decoy", "silent", "radar", "fire", "weapon", "at_missile", "salvo"), &SpaceSim::combat_command);
+    ClassDB::bind_method(D_METHOD("catalog"), &SpaceSim::catalog);
     ClassDB::bind_method(D_METHOD("combat_state"), &SpaceSim::combat_state);
     ClassDB::bind_method(D_METHOD("max_warp"), &SpaceSim::max_warp);
     ClassDB::bind_method(D_METHOD("drawn"), &SpaceSim::drawn);
