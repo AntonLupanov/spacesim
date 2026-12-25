@@ -1,4 +1,4 @@
-// Турнир комплектов: каждый готовый набор против каждого. Запуск: tactics [боёв на пару] [номер первого] [номер второго]
+// Турнир комплектов: каждый готовый набор против каждого. Запуск: tactics [боёв на пару] [номер первого] [номер второго] [уровень первого] [уровень второго]
 #include "../core/combat.h"
 #include <cstdio>
 #include <cstdlib>
@@ -7,10 +7,11 @@ using namespace sim;
 int main(int argc, char** argv) {
     const int n = argc > 1 ? std::atoi(argv[1]) : 20;
     const int only0 = argc > 2 ? std::atoi(argv[2]) : -1, only1 = argc > 3 ? std::atoi(argv[3]) : -1;
+    const int level[2] = {argc > 4 ? std::atoi(argv[4]) : 0, argc > 5 ? std::atoi(argv[5]) : 0};
     const auto& sets = presets();
     auto terrain = Sim().terrain;
     for (int a = 0; a < int(sets.size()); ++a)
-        for (int b = a + 1; b < int(sets.size()); ++b) {
+        for (int b = argc > 5 ? 0 : a + 1; b < int(sets.size()); ++b) {
             if ((only0 >= 0 && a != only0) || (only1 >= 0 && b != only1)) continue;
             int win[2] = {}, draw = 0;
             double sum = 0, near = 0;
@@ -23,8 +24,7 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < 2; ++i) {
                     const Preset& x = sets[size_t(i ^ swap ? b : a)];
                     l[i] = Loadout::make(x.hull, x.weapons);
-                    p[i].reaction = 1.5; // как у человека
-                    p[i].skill = 0.4;
+                    p[i].setLevel(level[i ^ swap]);
                     p[i].adapt(l[i]);
                 }
                 Combat c(s, {}, uint32_t(k + 1), l[0], l[1]);

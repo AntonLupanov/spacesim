@@ -173,9 +173,12 @@ void SpaceSim::combat_start(const Dictionary& c, int seed, const Dictionary& min
         return sim::Loadout::make(int(d.get("hull", 0)), w);
     };
     const sim::Loadout own = kit(mine), foe = kit(his);
+    const int level = std::max(0, std::min(int(his.get("level", 1)), 2));
+    if (p.foeDecoys < 0) p.foeDecoys = 4 + 2 * level;
     fight = std::make_unique<sim::Combat>(world, p, uint32_t(seed), own, foe);
     foe_pilot = sim::Pilot(1);
     my_pilot = sim::Pilot(0);
+    foe_pilot.setLevel(level);
     num("enemy_reaction", foe_pilot.reaction);
     my_pilot.adapt(own);
     foe_pilot.adapt(foe); // стиль боя по оружию; числа ниже, если они есть в файле, важнее

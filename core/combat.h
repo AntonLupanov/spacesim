@@ -199,6 +199,7 @@ class Pilot {
 public:
     explicit Pilot(int side) : side(side) {}
     void control(const Combat& c, double dt, Input& in, Command& cmd);
+    void setLevel(int level);     // 0 — новичок, 1 — опытный, 2 — ас; вызывать до adapt
     void adapt(const Loadout& l); // выбирает стиль боя под оружие
     double reaction = 0;     // с, с такой задержкой доходят решения: у бота нет человеческого опоздания
     bool useGun = true;
@@ -220,13 +221,18 @@ public:
     double launchRange = 60000; // м, дальше ракеты не пускает
     bool radarShot = false;  // включает радар, пока летят свои ракеты
     const char* mood = "";
+    bool steady = false;     // задержка только у решений, а прицел держит сразу
+    double jinkPause = 2;    // с, перерыв между рывками под обстрелом: в нём корабль уязвим
+    double pressRange = 0;   // м, ближе стреляет из рельсотрона и по цели с тягой: заставляет её уклоняться
+    double searchAfter = 45, searchEvery = 40; // с: через сколько после потери цели ищет её радаром и как часто
+    bool mixed = false;      // пускает обычные и противорадарные ракеты вместе
     bool useSilent = true, useDecoys = true, evade = true; // для проверки, что приёмы действительно помогают
 
 private:
-    struct Order { double t; Input in; Command cmd; };
+    struct Order { double t; Input in; Command cmd; int engage; };
     std::deque<Order> queue;
     void decide(const Combat& c, double dt, Input& in, Command& cmd);
-    int side;
+    int side, engage = -1, lastRocket = -1; // engage — из чего сейчас целится по кораблю или ракете
     double sinceLaunch = 30, sinceDecoy = 100, burnLeft = 0, radarLeft = 0, lost = 0, quiet = 0;
     bool calm = false, beaming = false;
     double pulse = 0, side2 = 1;

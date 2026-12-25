@@ -12,7 +12,6 @@
   },
   "start": { "mode": "combat", "distance_to_canyon": 40000, "altitude": 8000 },
   "combat": {
-    "enemy_reaction": 1.5, "enemy_decoys": 4, "enemy_skill": 0.4, "enemy_salvo_skill": 0.6, "enemy_laser": 0.3, "enemy_weave": 0.8,
     "see_engine": 250000, "see_idle": 90000, "see_silent": 15000, "see_radar": 300000, "radar_range": 120000,
     "silent_time": 240, "cool_time": 60, "cold_gas_g": 0.25, "cold_gas_dv": 150, "cold_gas_refill": 3,
     "tube_load": 2, "tube_reload": 40, "salvo_spread": 250, "decoys": 8, "kaz": 4,

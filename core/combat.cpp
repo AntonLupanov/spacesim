@@ -1,4 +1,5 @@
 #include "combat.h"
+#include <array>
 
 namespace sim {
 const Hull HULLS[3] = {{"Снайпер", {2, 0, 2}, 1}, {"Штурмовик", {0, 4, 2}, 0.6}, {"Ракетчик", {0, 1, 4}, 1}};
@@ -574,6 +575,19 @@ void Combat::step(double dt, Input in0, const Command& c0, Input in1, const Comm
     else if (f[0].ship->body != ENCELADUS || enemy.body != ENCELADUS || length(f[0].ship->s.r - enemy.s.r) > par.escapeRange) winner = 2;
 }
 
+void Pilot::setLevel(int level) {
+    level = std::max(0, std::min(level, 2));
+    reaction = std::array<double, 3>{1.5, 0.8, 0.4}[size_t(level)];
+    skill = std::array<double, 3>{0.4, 0.7, 0.95}[size_t(level)];
+    salvoSkill = std::array<double, 3>{0.6, 0.85, 0.95}[size_t(level)];
+    laserUse = std::array<double, 3>{0.3, 0.6, 0.9}[size_t(level)];
+    weave = std::array<double, 3>{0.8, 0.88, 0.95}[size_t(level)];
+    steady = mixed = level > 0;
+    jinkPause = std::array<double, 3>{{2, 1, 0.4}}[size_t(level)];
+    pressRange = level > 0 ? 30000 : 0;
+    if (level > 0) searchAfter = level > 1 ? 8 : 15, searchEvery = 20;
+}
+
 void Pilot::adapt(const Loadout& l) {
     const int far = l.count[RAIL] + l.count[PULSE] + l.count[HEAVY], tubes = l.count[MISSILE] + l.count[ANTIRAD];
     breakAt = 5 + reaction * 0.8; // свою задержку пилот знает и начинает раньше
@@ -604,18 +618,25 @@ void Pilot::adapt(const Loadout& l) {
 void Pilot::control(const Combat& c, double dt, Input& in, Command& cmd) {
     decide(c, dt, in, cmd);
     if (reaction <= 0) return;
-    queue.push_back({c.t, in, cmd});
+    queue.push_back({c.t, in, cmd, engage});
     in = {};
     cmd = {};
     if (queue.front().t > c.t - reaction) return;
     in = queue.front().in;
     cmd = queue.front().cmd;
+    const int aimed = queue.front().engage;
     queue.pop_front();
+    if (steady && aimed >= 0) { // решение запоздало, но нос ведёт цель по её нынешнему месту
+        in.face = c.aim(side, aimed);
+        cmd.weapon = aimed;
+        cmd.fire = c.inCone(side, aimed);
+    }
 }
 
 void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
     in = {};
     cmd = {};
+    engage = -1;
     const Fighter& me = c.f[side];
     const Sim& s = *me.ship;
     if (!me.alive) return;
@@ -696,18 +717,29 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
     } else {
         const bool good = me.track.known && me.track.error < 2500;
         // Противорадарную пускаем, только пока радар противника включён.
-        const int rocket = me.painted && me.loaded(ANTIRAD) ? ANTIRAD : MISSILE;
+        int rocket = me.painted && me.loaded(ANTIRAD) ? ANTIRAD : MISSILE;
+        // Второй вид ракет вдогонку: вместе их труднее отбить.
+        const int other = lastRocket == ANTIRAD ? MISSILE : ANTIRAD;
+        const bool follow = mixed && sinceLaunch > 1 && sinceLaunch < 8 && me.loaded(other) > 0 && (other == MISSILE || me.painted);
+        if (follow) rocket = other;
         const double speed = length(vs), alt = clampd((3500 - clear) / 4000, -1, 1);
-        if (good && dist < launchRange && dist > 3000 && sinceLaunch > launchEvery && me.loaded(rocket) > 0) {
+        if (good && dist < launchRange && dist > 3000 && (sinceLaunch > launchEvery || follow) && me.loaded(rocket) > 0) {
             mood = "пуск";
             cmd.launch = true;
             cmd.weapon = rocket;
             cmd.salvo = salvo;
-            sinceLaunch = 0;
+            sinceLaunch = follow ? 8 : 0;
+            lastRocket = rocket;
             burnLeft = 3; // меняем курс: по пуску нас заметили
             burnDir = normalize(cross(dir, up) * (int(c.t) % 2 ? 1.0 : -1.0) + up * alt * 0.5);
         }
-        if (burnLeft > 0) {
+        // Опытный вблизи не прерывает стрельбу ради рывков и держит нос на цели.
+        const bool gunfight = useGun && dist < cannonRange && me.track.live && me.has(CANNON) && me.heat < 0.8;
+        if (steady && gunfight && !cmd.launch) {
+            mood = "ближний бой";
+            close = true;
+            burnLeft = 0;
+        } else if (burnLeft > 0) {
             want = burnDir;
             calm = sinceLaunch > 3;
         } else if (speed > cruise + (chase ? 250 : 20)) {
@@ -716,7 +748,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         } else if (clear > 9000 && vv > -30) {
             mood = "снижение";
             want = normalize(-up - vs * 0.002);
-        } else if (useGun && dist < cannonRange && me.track.live && me.has(CANNON) && me.heat < 0.8) {
+        } else if (gunfight) {
             mood = "ближний бой"; // нос на цель, корабль смещается вбок маневровыми
             close = true;
         } else if (lost < 120 && (pulse -= dt) < 0) {
@@ -739,11 +771,11 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             want = burnDir;
         } else {
             mood = "дрейф";
-            if (lost > 45 && radarLeft < -40) radarLeft = 4;
+            if (lost > searchAfter && radarLeft < -searchEvery) radarLeft = 4;
         }
     }
     // По нам стреляют из рельсотрона: рывки вбок. Последние секунды до ракеты важнее.
-    const bool shotAt = evade && fired > 0 && !low && (!th || length(s.s.r - th->s.r) > 15000);
+    const bool shotAt = evade && fired > 0 && !low && !(steady && close) && (!th || length(s.s.r - th->s.r) > 15000);
     if (shotAt) {
         // Сторону держим весь обстрел: разворот кормой вперёд занял бы дольше, чем летит снаряд.
         if (jink < -5) {
@@ -752,7 +784,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             if (length(vs) > cruise * 0.7 && dot(jinkDir, vs) > 0) jinkDir = jinkDir - vs * (2 * dot(jinkDir, vs) / dot(vs, vs));
             jinkDir = normalize(jinkDir);
             jink = 3;
-        } else if (jink < -2) jink = 3;
+        } else if (jink < -jinkPause) jink = 3;
         want = jink > 0 ? jinkDir : Vec3{};
         hide = calm = false;
     }
@@ -772,7 +804,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
     } else if (burnAt) {
         in.hold = Hold::Face;
         in.face = burnAt->s.r - s.s.r;
-        cmd.weapon = LASER;
+        cmd.weapon = engage = LASER;
         cmd.fire = length(in.face) < c.par.laserRange;
         cmd.silent = false;
     } else if (hide) {
@@ -788,11 +820,12 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         if (close) {
             in.rcs = {std::sin(c.t * 0.9 + side) > 0 ? 1.0 : -1.0, std::sin(c.t * 0.6) > 0 ? 0.7 : -0.7, dist > 3000 ? -1.0 : 0.5};
             in.face = c.aim(side, CANNON);
-            cmd.weapon = CANNON;
+            cmd.weapon = engage = CANNON;
             cmd.fire = c.inCone(side, CANNON);
         } else if (useGun && me.track.live && me.heat < 0.8 && !cmd.launch) {
             // Импульсной пушкой глушим, рельсотроном бьём того, кто летит без тяги или оглушён, лазером — когда заряжен.
-            const bool idle = !me.track.burning || c.f[1 - side].stun > 0;
+            // Опытный близкую цель обстреливает и на тяге, но последние снаряды бережёт для верного выстрела.
+            const bool idle = !me.track.burning || c.f[1 - side].stun > 0 || (dist < pressRange && me.ammo(RAIL) > 4);
             int w = -1;
             if (me.has(RAIL) && dist < gunRange && idle && me.gunWait(RAIL) <= 0) w = RAIL;
             if (me.has(PULSE) && dist < c.par.pulseRange * 0.7 && c.f[1 - side].stun <= 0 && me.gunWait(PULSE) <= 0) w = PULSE;
@@ -801,7 +834,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             beaming = w == HEAVY;
             if (w >= 0) {
                 in.face = c.aim(side, w);
-                cmd.weapon = w;
+                cmd.weapon = engage = w;
                 if ((gunIn <= 0 || w != RAIL) && c.inCone(side, w)) {
                     cmd.fire = true;
                     if (w == RAIL) gunIn = gunEvery;

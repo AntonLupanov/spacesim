@@ -7,11 +7,13 @@ signal resume
 const SLOT := ["Осевое", "Курсовое", "Шахта"]
 const RANDOM := "Случайный набор"
 const CUSTOM := "Свой набор"
+const LEVELS := ["Новичок", "Опытный", "Ас"]
 const SAVE := "user://loadout.json"
 
 var cat := {}
 var sides := [] # для каждой стороны: {preset, hull, box, slots, note}
 var back: Button
+var level: OptionButton # навык противника
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
@@ -80,6 +82,11 @@ func _side(i: int) -> Control:
 	head.text = ["Ваш корабль", "Противник"][i]
 	head.add_theme_font_size_override("font_size", 22)
 	v.add_child(head)
+	if i == 1:
+		level = _line(v, "Навык")
+		for n in LEVELS:
+			level.add_item(n)
+		level.select(1)
 	var preset := _line(v, "Набор")
 	for p in cat["presets"]:
 		preset.add_item(p["name"])
@@ -152,6 +159,12 @@ func _hull(i: int, n: int, weapons: Array) -> void:
 			s["slots"].append(o)
 
 func choice(i: int) -> Dictionary:
+	var c := _kit(i)
+	if i == 1:
+		c["level"] = level.selected
+	return c
+
+func _kit(i: int) -> Dictionary:
 	var s: Dictionary = sides[i]
 	if s["preset"].selected > cat["presets"].size():
 		return {"random": true}
@@ -178,6 +191,8 @@ func _load() -> void:
 	var v = JSON.parse_string(t) if t != "" else null
 	if not (v is Array and v.size() == 2):
 		return
+	if v[1] is Dictionary:
+		level.select(clampi(int(v[1].get("level", 1)), 0, 2))
 	for i in 2:
 		if not v[i] is Dictionary:
 			continue

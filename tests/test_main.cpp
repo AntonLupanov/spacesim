@@ -531,6 +531,29 @@ static void testCombat() {
     }
     std::printf("дуэли: с тихим режимом %d побед, без него %d\n", with, without);
     CHECK(with >= 18, "тихий режим вредит: %d против %d", with, without);
+    // Уровни противника: опытный с тем же оружием должен уверенно бить новичка.
+    int strong = 0;
+    for (int k = 0; k < 12; ++k) {
+        Sim s(a.terrain);
+        s.startCanyonApproach(-40000 + 1500 * (k % 9), 5000 + 400 * (k % 7));
+        const Preset& kit = presets()[3];
+        const Loadout l = Loadout::make(kit.hull, kit.weapons);
+        Pilot p[2] = {Pilot(0), Pilot(1)};
+        for (int i = 0; i < 2; ++i) {
+            p[i].setLevel(i == k % 2);
+            p[i].adapt(l);
+        }
+        Combat d(s, {}, uint32_t(k + 1), l, l);
+        Command c0, c1;
+        while (!d.over() && d.t < 600) {
+            p[0].control(d, 1 / 60.0, i0, c0);
+            p[1].control(d, 1 / 60.0, i1, c1);
+            d.step(1 / 60.0, i0, c0, i1, c1);
+        }
+        strong += d.winner == k % 2;
+    }
+    std::printf("опытный против новичка: %d побед из 12\n", strong);
+    CHECK(strong >= 9, "опытный слабее новичка: %d из 12", strong);
 }
 
 int main() {
