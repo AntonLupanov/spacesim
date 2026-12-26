@@ -614,11 +614,17 @@ void Pilot::adapt(const Loadout& l) {
     cannonRange = l.count[CANNON] ? 6000 : 0;
     launchRange = 28000;
     if (far) { // держится далеко; импульсной пушке и лазеру нужно подойти ближе
-        standoff = l.count[RAIL] == far ? 35000 : 14000;
+        // рельсотрон, один или с импульсной пушкой: воюет как снайпер
+        const bool sniper = l.count[RAIL] == far || (steady && l.count[RAIL] && l.count[RAIL] + l.count[PULSE] == far);
+        standoff = sniper ? 35000 : 14000;
         gunRange = 55000;
         gunEvery = 0;
         pause = 6;
-        if (steady && l.count[RAIL] == far) { // отходит от штурмовика и бережёт время для выстрелов
+        if (steady && sniper && l.count[PULSE]) { // глушит, когда рельсотрон почти заряжен, и сразу добивает
+            usePulse = true;
+            combo = 2;
+        }
+        if (steady && sniper) { // отходит от штурмовика и бережёт время для выстрелов
             keep = 35000;
             if (ace) { // Ас не только убегает, но и отстреливается, а ракетами по одной сбивает штурмовику разгон
                 returnFire = 5.5;
@@ -703,8 +709,11 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             if (tg < 20 && (!th || (m.decoy < 0) > (th->decoy < 0) || ((m.decoy < 0) == (th->decoy < 0) && tg < th->tgo))) th = &m;
         }
     // Отстреливается: орудие готово, цель видна и по ней есть смысл стрелять.
-    const bool ready = useGun && me.track.live && me.has(RAIL) && me.gunWait(RAIL) < 1 && me.ammo(RAIL) > 0 && dist < gunRange && me.heat < 0.8
-        && (!me.track.burning || c.f[1 - side].stun > 0 || (dist < std::min(pressRange, fleePress) && me.ammo(RAIL) > 4));
+    const bool stunned = c.f[1 - side].stun > 0;
+    const bool comboReady = combo <= 0 || !me.has(RAIL) || me.ammo(RAIL) == 0 || me.gunWait(RAIL) < combo;
+    const bool pulseReady = useGun && usePulse && me.track.live && me.has(PULSE) && me.gunWait(PULSE) < 1 && me.ammo(PULSE) > 0 && dist < pulseAt && !stunned && me.heat < 0.8 && comboReady;
+    const bool ready = pulseReady || (useGun && me.track.live && me.has(RAIL) && me.gunWait(RAIL) < 1 && me.ammo(RAIL) > 0 && dist < gunRange && me.heat < 0.8
+        && (!me.track.burning || c.f[1 - side].stun > 0 || (dist < std::min(pressRange, fleePress) && me.ammo(RAIL) > 4)));
     Vec3 want, slide; // куда ускоряться маршевым и холодным газом
     hide = calm = false;
     const Missile* burnAt = nullptr;
@@ -795,7 +804,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         // Рельсотрон заряжен и цель видна: выстрел важнее манёвра. Пока он заряжается, отходим.
         const bool shoot = keep > 0 && useGun && me.track.live && me.has(RAIL) && me.gunWait(RAIL) < 1.5 && me.ammo(RAIL) > 0 && dist < gunRange && me.heat < 0.8
             && (!me.track.burning || c.f[1 - side].stun > 0 || (dist < press && me.ammo(RAIL) > 4));
-        if (shoot && !cmd.launch) {
+        if ((shoot || pulseReady) && !cmd.launch) {
             mood = "выстрел";
             burnLeft = 0;
         } else if (flees && me.track.known && lost < 20 && dist < keep && opening < fleeAt && !cmd.launch) {
@@ -904,7 +913,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             const bool idle = !me.track.burning || c.f[1 - side].stun > 0 || (dist < (pressed > 0 ? std::min(pressRange, fleePress) : pressRange) && me.ammo(RAIL) > 4);
             int w = -1;
             if (me.has(RAIL) && dist < gunRange && idle && me.gunWait(RAIL) <= 0) w = RAIL;
-            if (me.has(PULSE) && dist < c.par.pulseRange * 0.7 && c.f[1 - side].stun <= 0 && me.gunWait(PULSE) <= 0) w = PULSE;
+            if (me.has(PULSE) && dist < pulseAt && comboReady && c.f[1 - side].stun <= 0 && me.gunWait(PULSE) <= 0) w = PULSE;
             if (w < 0 && me.has(HEAVY) && dist < c.par.heavyRange * 0.8 && !me.heavyDrained && (me.heavyCharge > 0.9 || beaming)) w = HEAVY;
             if (w < 0 && me.has(LASER) && !me.has(CANNON) && c.spot(LASER, dist) > 0.2 && !me.drained && (me.charge > 0.6 || beaming)) w = LASER;
             beaming = w == HEAVY || w == LASER;

@@ -607,6 +607,13 @@ static void testCombat() {
     }
     std::printf("штурмовик дошёл до снайпера: %d из 12\n", reach);
     CHECK(reach >= 9, "штурмовик не доходит до снайпера: %d из 12", reach);
+    // «Глушитель» с опытного уровня воюет как снайпер и глушит под готовый рельсотрон.
+    for (int level = 0; level < 3; ++level) {
+        Pilot p(0);
+        p.setLevel(level);
+        p.adapt(Loadout::make(presets()[1].hull, presets()[1].weapons));
+        CHECK(p.usePulse == (level > 0) && (p.keep > 0) == (level > 0) && (p.combo > 0) == (level > 0), "«Глушитель», уровень %d: связка %d, отход %g", level, int(p.usePulse), p.keep);
+    }
     // И снайпер не должен быть беззащитен: отходит и стреляет, пока штурмовик сближается.
     // Проверяем опытных: Ас-штурмовик намеренно сильнее, он ещё и тормозит снайпера ракетами по одной.
     int held = 0;
