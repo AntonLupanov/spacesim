@@ -539,7 +539,7 @@ static void testCombat() {
         CHECK(hull < 0.85 && hull > 0.3, "тяжёлый лазер: %g", hull);
     }
     // Фишка должна работать: тихий режим у ботов с человеческой реакцией не должен явно вредить.
-    // На 400 боях счёт ровный (191:197). При 60 боях разброс около 4 побед, поэтому порог 18 из 60 ловит вред, а не случайность.
+    // На 400 боях счёт ровный (191:197). При 60 боях разброс около 4 побед. Сравниваем стороны между собой: число ничьих зависит от урона.
     int with = 0, without = 0;
     for (int k = 0; k < 60; ++k) {
         Sim s(a.terrain);
@@ -559,7 +559,7 @@ static void testCombat() {
         with += d.winner == 1;
     }
     std::printf("дуэли: с тихим режимом %d побед, без него %d\n", with, without);
-    CHECK(with >= 18, "тихий режим вредит: %d против %d", with, without);
+    CHECK(with + 4 >= without && with + without >= 12, "тихий режим вредит: %d против %d", with, without);
     // Уровни противника: опытный с тем же оружием должен уверенно бить новичка.
     int strong = 0;
     for (int k = 0; k < 12; ++k) {
@@ -591,7 +591,7 @@ static void testCombat() {
         const Loadout l0 = Loadout::make(presets()[3].hull, presets()[3].weapons), l1 = Loadout::make(presets()[0].hull, presets()[0].weapons);
         Pilot p0(0), p1(1);
         p0.setLevel(2);
-        p1.setLevel(2);
+        p1.setLevel(1); // Ас ещё и сбивает разгон ракетами, до него доходят не всегда
         p0.adapt(l0);
         p1.adapt(l1);
         Combat d(s, {}, uint32_t(k + 1), l0, l1);
@@ -630,6 +630,27 @@ static void testCombat() {
     }
     std::printf("снайпер отбился от штурмовика: %d из 16\n", held);
     CHECK(held >= 3, "снайпер беззащитен против штурмовика: %d из 16", held);
+    // Снаряд рельсотрона прошивает броню, снаряд автопушки она ослабляет.
+    double loss[2][2] = {};
+    for (int hull = 0; hull < 2; ++hull)
+        for (int k = 0; k < 40; ++k) {
+            Sim s(a.terrain);
+            s.startCanyonApproach(-40000, 5000);
+            Combat d(s, {}, uint32_t(k + 1), Loadout::make(0, {RAIL}), Loadout::make(hull, {MISSILE}));
+            Slug g;
+            g.weapon = k % 2 ? CANNON : RAIL;
+            g.s = d.enemy.s;
+            g.s.r += normalize(g.s.r) * 50;
+            g.s.v += normalize(g.s.r) * -6000;
+            d.slugs.push_back(g);
+            Command c0, c1;
+            Input n0, n1;
+            for (int j = 0; j < 6; ++j) d.step(1 / 60.0, n0, c0, n1, c1);
+            loss[hull][k % 2] += (1 - d.f[1].hull) / 20;
+        }
+    std::printf("урон: рельсотрон %.3f и по броне %.3f, автопушка %.4f и по броне %.4f\n", loss[0][0], loss[1][0], loss[0][1], loss[1][1]);
+    CHECK(loss[0][0] > 0.15 && std::fabs(loss[1][0] / loss[0][0] - 1) < 0.1, "броня держит рельсотрон: %.3f против %.3f", loss[1][0], loss[0][0]);
+    CHECK(loss[1][1] > 0 && loss[1][1] < loss[0][1] * 0.75, "броня не держит автопушку: %.4f против %.4f", loss[1][1], loss[0][1]);
     // Ас-снайпер отстреливается под ракетами, а не только убегает.
     int shots[2] = {};
     for (int k = 0; k < 24; ++k) {
@@ -641,6 +662,7 @@ static void testCombat() {
         p1.setLevel(2);
         p0.adapt(l0);
         p1.adapt(l1);
+        p1.launchRange = p1.fleeRange = 0; // сравниваем только стрельбу, без своих ракет
         if (k % 2 == 0) p1.returnFire = 0, p1.stand = false;
         Combat d(s, {}, uint32_t(k / 2 + 1), l0, l1);
         Command c0, c1;

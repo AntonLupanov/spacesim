@@ -520,10 +520,11 @@ void Combat::moveSlugs(double dt) {
         const double k = clampd(-dot(p0, dp) / std::max(1e-9, dot(dp, dp)), 0, 1);
         const double alt = length(g.s.r) - e.radius;
         if (b.alive && length(p0 + dp * k) < (shell ? par.shellHit : pulse ? par.pulseHit : par.slugHit)) {
-            b.hull -= (shell ? par.shellDamage : pulse ? par.pulseDamage : par.slugDamage) * (0.8 + 0.4 * rnd()) * b.harm();
+            const double harm = shell || pulse ? b.harm() : 1; // снаряд рельсотрона прошивает броню
+            b.hull -= (shell ? par.shellDamage : pulse ? par.pulseDamage : par.slugDamage) * (0.8 + 0.4 * rnd()) * harm;
             if (pulse) b.stun = par.pulseStun;
             double& d = b.damage[int(rnd() * SYS_COUNT) % SYS_COUNT];
-            d = std::min(1.0, d + (shell || pulse ? 0.02 : 0.3) * b.harm() * (0.7 + 0.6 * rnd()));
+            d = std::min(1.0, d + (shell || pulse ? 0.02 : 0.3) * harm * (0.7 + 0.6 * rnd()));
             say(1 - g.owner, shell ? "shell" : pulse ? "stunned" : "slug", pulse ? par.pulseStun : b.hull, b.ship->s.r);
             if (b.hull <= 0) {
                 b.alive = false;
@@ -619,7 +620,13 @@ void Pilot::adapt(const Loadout& l) {
         pause = 6;
         if (steady && l.count[RAIL] == far) { // отходит от штурмовика и бережёт время для выстрелов
             keep = 35000;
-            if (ace) returnFire = 5.5, stand = true; // Ас не только убегает, но и отстреливается
+            if (ace) { // Ас не только убегает, но и отстреливается, а ракетами по одной сбивает штурмовику разгон
+                returnFire = 5.5;
+                stand = true;
+                salvo = 1;
+                launchEvery = 7;
+                launchRange = fleeRange = 22000;
+            }
         }
     } else if (l.count[CANNON] && tubes < 4) { // идёт вплотную
         standoff = 2000;
@@ -768,7 +775,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         if (keep > 0 && me.track.live && c.f[1 - side].load.count[CANNON] > 1 && dist < keep && opening < -rushed) pressed = 15;
         const bool flees = pressed > 0;
         const double press = flees ? std::min(pressRange, fleePress) : pressRange;
-        if (good && dist < (flees ? std::min(launchRange, 12000.0) : launchRange) && dist > 3000 && (sinceLaunch > launchEvery || follow) && me.loaded(rocket) > 0) {
+        if (good && dist < (flees ? std::min(launchRange, fleeRange) : launchRange) && dist > 3000 && (sinceLaunch > launchEvery || follow) && me.loaded(rocket) > 0) {
             mood = "пуск";
             cmd.launch = true;
             cmd.weapon = rocket;

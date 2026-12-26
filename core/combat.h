@@ -39,7 +39,7 @@ struct CombatParams {
     int slugs = 10;                              // на одно орудие
     double slugSpeed = 10000, slugRange = 60000; // м/с и м
     double slugReload = 16, slugScatter = 0.00015; // с; разброс, радиан
-    double slugHit = 12, slugDamage = 0.25;       // м; доля корпуса за попадание
+    double slugHit = 12, slugDamage = 0.2;        // м; доля корпуса за попадание. Стержень на 10 км/с броня не держит
     double slugMissileHit = 8;                   // м, ближе снаряд сбивает ракету
     double slugHeat = 0.15, slugFlash = 3;       // тепло за выстрел; с, сколько выстрел выдаёт стрелка
     double gunCone = 0.05;                       // радиан, на столько ствол доворачивается сам
@@ -77,7 +77,7 @@ inline bool isMissile(int w) { return w == MISSILE || w == ANTIRAD; }
 // Места под оружие. Осевое — отдача идёт через центр масс; курсовое — у носа; шахта — для ракет.
 enum Mount { AXIAL, NOSE, TUBE, MOUNTS };
 inline int mountOf(int w) { return isMissile(w) ? TUBE : w == LASER || w == CANNON ? NOSE : AXIAL; }
-struct Hull { const char* name; int slots[MOUNTS]; double harm; }; // harm — какая доля урона проходит через броню
+struct Hull { const char* name; int slots[MOUNTS]; double harm; }; // harm — какая доля урона проходит через броню; рельсотрона это не касается
 extern const Hull HULLS[3]; // снайпер, штурмовик, ракетчик
 struct Loadout {
     int hull = -1;
@@ -231,6 +231,7 @@ public:
     double breakAt = 5;      // с до удара, когда начинает рывок поперёк
     bool ace = false;
     bool single = false;     // штурмовиком пускает ракеты вдогонку по одной: от каждой цель уклоняется отдельно и теряет ход
+    double fleeRange = 12000; // м, с какой дистанции пускает ракеты, пока отходит
     double fleePress = 20000; // м, то же, пока отходит от штурмовика
     double returnFire = 0;   // с до удара ракеты: пока осталось больше, стреляет из рельсотрона, а не готовит уклонение; 0 — не отстреливается
     bool stand = false;      // под обстрелом тоже сначала стреляет, если орудие готово
