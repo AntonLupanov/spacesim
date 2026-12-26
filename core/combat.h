@@ -45,14 +45,18 @@ struct CombatParams {
     double gunCone = 0.05;                       // радиан, на столько ствол доворачивается сам
     // Лазер — защита вблизи: греет ракету, пока та не взорвётся. На весь залп заряда не хватает.
     double laserRange = 8000, laserKill = 1.1;   // м; с облучения ракеты в упор (во второй половине дальности слабее)
-    double laserHull = 0.015;                    // доля корпуса за секунду
+    double laserHull = 0.15;                     // доля корпуса за секунду вплотную
+    double laserNear = 2500;                     // м; дальше пятно расплывается, и урон падает как квадрат расстояния
+    double laserAlert = 8;                       // с до удара: ближе лазер сам переводится с корабля на ракету
     double laserTime = 5, laserCharge = 25;      // с непрерывной работы; с полной зарядки
     double laserCone = 0.6;                      // радиан, поворотная башня
     double laserHeat = 0.03;                     // тепло стрелка за секунду
     double laserWarm = 0.06;                     // тепло цели за секунду: горячий корабль не спрячется в тишине
     // Тяжёлый лазер: не промахивается, греет корабль, но по ракетам наводится слишком медленно.
-    double heavyRange = 25000, heavyHull = 0.06, heavyWarm = 0.15; // м; доля корпуса и тепла цели за секунду
-    double heavyTime = 4, heavyCharge = 25;      // с работы; с полной зарядки
+    double heavyRange = 25000, heavyHull = 0.1, heavyWarm = 0.15; // м; доля корпуса и тепла цели за секунду
+    double heavyNear = 10000;                   // м, до этой дальности пятно не расплывается
+    double heavyKill = 0.8, heavyLock = 1.5, heavyShot = 0.7; // с облучения ракеты; с наведения на неё; доля заряда одного лазера за сбитую
+    double heavyTime = 4, heavyCharge = 40;      // с работы; с полной зарядки
     double heavyCone = 0.05, heavyHeat = 0.05;   // радиан; тепло стрелка за секунду
     // Импульсная пушка: урона почти нет, но попадание на время отключает всё управление кораблём.
     int pulses = 10;                             // на одно орудие
@@ -122,6 +126,8 @@ struct Fighter {
     double charge = 1, heavyCharge = 1;           // заряд лазеров
     bool drained = false, heavyDrained = false;   // разряжен полностью: ждём, пока накопится
     bool beam = false;                 // луч включён
+    double lock = 0;                   // с, сколько тяжёлый лазер уже держит ракету
+    int lockOn = 0;                    // какую
     Vec3 beamTo;                       // где он кончается
 
     int missiles(int type) const { int n = 0; for (auto& x : tubes) if (x.type == type) n += x.left; return n; }
@@ -167,7 +173,9 @@ public:
 
     // Один общий шаг (не больше 1/30 с). Двигает оба корабля.
     void step(double dt, Input in0, const Command& c0, Input in1, const Command& c1);
-    const Missile* incoming(int side) const; // ближайшая видимая ракета, которая идёт в нас
+    const Missile* incoming(int side) const;
+    const Missile* shotAt(int side, int weapon, bool atMissile) const; // ракета, в которую целится оружие; нет — целится в корабль
+    double spot(int weapon, double dist) const; // какая доля урона лазера доходит до корабля // ближайшая видимая ракета, которая идёт в нас
     Vec3 aim(int side, int weapon = RAIL, bool atMissile = false) const; // куда стрелять, чтобы попасть в цель без тяги
     bool inCone(int side, int weapon, bool atMissile = false) const;     // доведёт ли ствол сам и достанет ли
     bool underFire(int side) const;    // видны ли летящие в нас снаряды
@@ -229,9 +237,10 @@ public:
     bool useSilent = true, useDecoys = true, evade = true; // для проверки, что приёмы действительно помогают
 
 private:
-    struct Order { double t; Input in; Command cmd; int engage; };
+    struct Order { double t; Input in; Command cmd; int engage; bool atMissile; };
     std::deque<Order> queue;
     void decide(const Combat& c, double dt, Input& in, Command& cmd);
+    bool engageMissile = false;
     int side, engage = -1, lastRocket = -1; // engage — из чего сейчас целится по кораблю или ракете
     double sinceLaunch = 30, sinceDecoy = 100, burnLeft = 0, radarLeft = 0, lost = 0, quiet = 0;
     bool calm = false, beaming = false;

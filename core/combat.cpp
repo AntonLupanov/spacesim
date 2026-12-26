@@ -110,8 +110,20 @@ const Missile* Combat::incoming(int side) const {
     return best;
 }
 
+const Missile* Combat::shotAt(int side, int weapon, bool atMissile) const {
+    if (isMissile(weapon)) return nullptr;
+    const Missile* m = incoming(side);
+    // Лёгкий лазер защищает корабль сам, но дальнюю ракету не ждёт: пока она летит, можно бить по кораблю.
+    return m && (atMissile || (weapon == LASER && m->tgo < par.laserAlert)) ? m : nullptr;
+}
+
+double Combat::spot(int weapon, double dist) const {
+    const double k = (weapon == HEAVY ? par.heavyNear : par.laserNear) / std::max(dist, 1.0);
+    return dist > range(weapon) ? 0 : std::min(1.0, k * k);
+}
+
 Vec3 Combat::aim(int side, int weapon, bool atMissile) const {
-    const Missile* inc = (atMissile && weapon != HEAVY) || weapon == LASER ? incoming(side) : nullptr;
+    const Missile* inc = shotAt(side, weapon, atMissile);
     const State e = inc ? inc->s : predicted(side), &m = f[side].ship->s;
     const Vec3 r = e.r - m.r, v = e.v - m.v; // притяжение на обоих почти одинаково, поэтому счёт относительный
     if (weapon == LASER || weapon == HEAVY || isMissile(weapon)) return normalize(r);
@@ -122,7 +134,7 @@ Vec3 Combat::aim(int side, int weapon, bool atMissile) const {
 }
 
 bool Combat::inCone(int side, int weapon, bool atMissile) const {
-    const Missile* inc = (atMissile && weapon != HEAVY) || weapon == LASER ? incoming(side) : nullptr;
+    const Missile* inc = shotAt(side, weapon, atMissile);
     const double cone = weapon == LASER ? par.laserCone : weapon == CANNON ? par.shellCone : weapon == HEAVY ? par.heavyCone : par.gunCone;
     if (length((inc ? inc->s.r : predicted(side).r) - f[side].ship->s.r) > range(weapon)) return false;
     return dot(aim(side, weapon, atMissile), f[side].ship->forward()) > std::cos(cone);
@@ -303,8 +315,13 @@ void Combat::shoot(int side, const Command& c, double dt) {
     }
     // Лазеры. Накопилась четверть заряда — можно стрелять снова.
     if (a.charge > 0.25) a.drained = false;
-    if (a.heavyCharge > 0.25) a.heavyDrained = false;
-    const bool light = able && c.weapon == LASER && !a.drained, heavy = able && c.weapon == HEAVY && !a.heavyDrained;
+    if (a.heavyCharge >= 1) a.heavyDrained = false; // тяжёлому нужен полный заряд
+    // Тяжёлый лазер громоздкий: прежде чем жечь ракету, должен какое-то время вести её носом.
+    const Missile* inc = shotAt(side, c.weapon, c.atMissile);
+    const bool holds = inc && c.weapon == HEAVY && a.has(HEAVY) && inCone(side, HEAVY, true) && lineOfSight(a.ship->s.r, inc->s.r);
+    a.lock = holds ? (a.lockOn == inc->id ? a.lock : 0) + dt : 0;
+    a.lockOn = holds ? inc->id : 0;
+    const bool light = able && c.weapon == LASER && !a.drained, heavy = able && c.weapon == HEAVY && !a.heavyDrained && (!inc || a.lock > par.heavyLock);
     if (!light) a.charge = std::min(1.0, a.charge + dt / par.laserCharge);
     if (!heavy) a.heavyCharge = std::min(1.0, a.heavyCharge + dt / par.heavyCharge);
     if (!light && !heavy) return;
@@ -314,24 +331,23 @@ void Combat::shoot(int side, const Command& c, double dt) {
     const Vec3 own = a.ship->s.r;
     a.beamTo = own + nose * reach;
     auto power = [&](const Vec3& r) { return clampd(2 * (1 - length(r - own) / reach), 0, 1); };
-    const Missile* inc = light ? incoming(side) : nullptr;
     double drain = 1;
-    if (inc && inCone(side, LASER)) {
+    if (inc && inCone(side, c.weapon, c.atMissile)) {
         // Наведение ведёт одну ракету, поэтому лишние лазеры не ускоряют её подрыв, а продлевают работу.
         drain = 1.0 / n;
         Missile& m = missiles[size_t(inc - missiles.data())];
         a.beamTo = m.s.r;
-        if (lineOfSight(own, m.s.r)) m.heat += dt / par.laserKill * power(m.s.r);
+        if (lineOfSight(own, m.s.r)) m.heat += dt / (heavy ? par.heavyKill : par.laserKill) * (heavy ? spot(HEAVY, length(m.s.r - own)) : power(m.s.r));
         if (m.heat >= 1) {
-            say(side, "shotdown", LASER, m.s.r);
+            say(side, "shotdown", c.weapon, m.s.r);
+            if (heavy) a.heavyCharge -= par.heavyShot / n;
             missiles.erase(missiles.begin() + (inc - missiles.data()));
         }
     } else if (!inc && a.track.live && inCone(side, c.weapon)) {
         Fighter& b = f[1 - side];
         a.beamTo = b.ship->s.r;
-        const double k = dt * power(b.ship->s.r) * n;
-        b.hull -= (heavy ? par.heavyHull : par.laserHull) * k * b.harm();
-        warm(1 - side, (heavy ? par.heavyWarm : par.laserWarm) * k);
+        b.hull -= (heavy ? par.heavyHull : par.laserHull) * dt * n * spot(c.weapon, length(b.ship->s.r - own)) * b.harm();
+        warm(1 - side, (heavy ? par.heavyWarm : par.laserWarm) * dt * n * power(b.ship->s.r)); // тепло то же, как бы ни расплылось пятно
         if (b.alive && b.hull <= 0) {
             b.alive = false;
             say(1 - side, "destroyed", 0, b.ship->s.r);
@@ -340,7 +356,7 @@ void Combat::shoot(int side, const Command& c, double dt) {
     a.heat = std::min(1.0, a.heat + (heavy ? par.heavyHeat : par.laserHeat) * dt);
     double& charge = heavy ? a.heavyCharge : a.charge;
     charge -= dt / (heavy ? par.heavyTime : par.laserTime) * drain;
-    if (charge <= 0) {
+    if (charge <= (heavy ? 0.05 : 0)) {
         charge = 0;
         (heavy ? a.heavyDrained : a.drained) = true;
     }
@@ -618,18 +634,20 @@ void Pilot::adapt(const Loadout& l) {
 void Pilot::control(const Combat& c, double dt, Input& in, Command& cmd) {
     decide(c, dt, in, cmd);
     if (reaction <= 0) return;
-    queue.push_back({c.t, in, cmd, engage});
+    queue.push_back({c.t, in, cmd, engage, engageMissile});
     in = {};
     cmd = {};
     if (queue.front().t > c.t - reaction) return;
     in = queue.front().in;
     cmd = queue.front().cmd;
     const int aimed = queue.front().engage;
+    const bool rocket = queue.front().atMissile;
     queue.pop_front();
     if (steady && aimed >= 0) { // решение запоздало, но нос ведёт цель по её нынешнему месту
-        in.face = c.aim(side, aimed);
+        in.face = c.aim(side, aimed, rocket);
         cmd.weapon = aimed;
-        cmd.fire = c.inCone(side, aimed);
+        cmd.atMissile = rocket;
+        cmd.fire = c.inCone(side, aimed, rocket);
     }
 }
 
@@ -637,6 +655,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
     in = {};
     cmd = {};
     engage = -1;
+    engageMissile = false;
     const Fighter& me = c.f[side];
     const Sim& s = *me.ship;
     if (!me.alive) return;
@@ -713,6 +732,8 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             hide = false;
         } else if (th->decoy < 0 && useGun && me.has(LASER) && luck < skill + (1 - skill) * laserUse && !me.drained) {
             burnAt = th; // встречает лазером: нос на ракету вместо рывка
+        } else if (tg > breakAt && th->decoy < 0 && useGun && me.has(HEAVY) && !me.heavyDrained && luck < skill) {
+            burnAt = th; // тяжёлым — издалека, до рывка
         }
     } else {
         const bool good = me.track.known && me.track.error < 2500;
@@ -804,8 +825,9 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
     } else if (burnAt) {
         in.hold = Hold::Face;
         in.face = burnAt->s.r - s.s.r;
-        cmd.weapon = engage = LASER;
-        cmd.fire = length(in.face) < c.par.laserRange;
+        cmd.weapon = engage = me.has(LASER) ? LASER : HEAVY;
+        cmd.atMissile = engageMissile = true;
+        cmd.fire = length(in.face) < c.range(engage);
         cmd.silent = false;
     } else if (hide) {
         in.hold = Hold::Face; // нос держим по направлению следующего рывка
@@ -830,8 +852,8 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             if (me.has(RAIL) && dist < gunRange && idle && me.gunWait(RAIL) <= 0) w = RAIL;
             if (me.has(PULSE) && dist < c.par.pulseRange * 0.7 && c.f[1 - side].stun <= 0 && me.gunWait(PULSE) <= 0) w = PULSE;
             if (w < 0 && me.has(HEAVY) && dist < c.par.heavyRange * 0.8 && !me.heavyDrained && (me.heavyCharge > 0.9 || beaming)) w = HEAVY;
-            if (w < 0 && me.has(LASER) && !me.has(CANNON) && dist < c.par.laserRange * 0.6 && me.charge > 0.6) w = LASER;
-            beaming = w == HEAVY;
+            if (w < 0 && me.has(LASER) && !me.has(CANNON) && c.spot(LASER, dist) > 0.2 && !me.drained && (me.charge > 0.6 || beaming)) w = LASER;
+            beaming = w == HEAVY || w == LASER;
             if (w >= 0) {
                 in.face = c.aim(side, w);
                 cmd.weapon = engage = w;

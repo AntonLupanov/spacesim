@@ -26,8 +26,8 @@ const HELP_FIGHT := """Бой
 Пропав, смените курс: ракета найдёт вас, если расчёт противника ошибся меньше чем на 4 км.
 Клавиши 1–4 — установленное оружие, список справа внизу. Ещё раз на ракеты: залпом или по одной.
 Рельсотрон — цель без тяги, до 60 км. Импульсная пушка — до 25 км, отключает управление на 3 с.
-Тяжёлый лазер — до 25 км, не промахивается. Любой лазер греет: перегретый не спрячется в тишине.
-Лазер — взрывает ракеты ближе 8 км: две одновременно отобьёт, от трёх уклоняйтесь.
+Тяжёлый лазер — до 25 км. Сбивает и ракету (Tab): держите нос на ней 1,5 с. Заряжается 40 с. Любой лазер греет: перегретый не спрячется в тишине.
+Лазер — взрывает ракеты ближе 8 км: две одновременно отобьёт, от трёх уклоняйтесь. По кораблю бьёт с 2,5 км почти как автопушка.
 Автопушка — ближе 3 км. Противорадарная ракета летит на включённый радар, ловушек не замечает.
 T — нос на цель оружия, Tab — целиться в корабль или в ракету
 Пробел — нос поперёк ракеты: полная тяга (Z) в последние 5 секунд уводит от неё
@@ -143,6 +143,8 @@ func _weapon_state(s: Dictionary, dist: float, live: bool) -> String:
 		return "Цель не видно, радар Y"
 	if (weapon == RAIL or weapon == PULSE) and s["foe_burning"] and s["foe_stun"] <= 0:
 		return "Цель маневрирует, промах вероятен"
+	if weapon == LASER or weapon == HEAVY:
+		return "Урон %.0f %%: %s" % [s["spot"] * 100, "ОГОНЬ" if s["spot"] > 0.5 else "подойдите ближе"]
 	if weapon == CANNON and dist > 5000:
 		return "Далеко для точной очереди"
 	return "По кораблю: ОГОНЬ"
@@ -189,7 +191,8 @@ func _draw_fight() -> void:
 			_text(Vector2(tx, ty + 19), "%s, сближение %+.0f м/с" % ["ОГЛУШЁН %.0f с" % ceilf(s["foe_stun"]) if s["foe_stun"] > 0 else "маневрирует" if s["foe_burning"] else "без тяги", s["foe_closing"]], c, 14)
 		else:
 			_text(Vector2(tx, ty + 19), "расчёт, не видно %.0f с, ошибка до %s" % [s["foe_age"], _km(s["foe_error"])], c, 14)
-	if s["winner"] < 0 and not _rocket() and s["aim_dist"] < s["gun_range"] and ((weapon != LASER and weapon != HEAVY) or s["aim_missile"] or live):
+	var beam_gun := weapon == LASER or weapon == HEAVY
+	if s["winner"] < 0 and not _rocket() and s["aim_dist"] < s["gun_range"] and (not beam_gun or s["aim_missile"] or live):
 		# Куда навести нос: снаряд попадёт, если цель не даст тягу. Лазер бьёт прямо в цель.
 		var aw: Vector3 = cam.global_position + s["aim"] * 1000.0
 		if not cam.is_position_behind(aw):
@@ -199,9 +202,11 @@ func _draw_fight() -> void:
 			draw_circle(ap, 1.5, ac)
 			if s["aim_missile"]:
 				draw_arc(ap, 13, 0, TAU, 28, ac, 2, true)
-				if weapon == LASER and s["aim_heat"] > 0: # сколько осталось до взрыва
+				if weapon == HEAVY and s["aim_lock"] > 0 and s["aim_lock"] < 1: # ведёт ракету, скоро выстрелит
+					draw_arc(ap, 19, -PI / 2, -PI / 2 + TAU * s["aim_lock"], 32, Color(1, 1, 1, 0.8), 4, true)
+				elif (weapon == LASER or weapon == HEAVY) and s["aim_heat"] > 0: # сколько осталось до взрыва
 					draw_arc(ap, 19, -PI / 2, -PI / 2 + TAU * s["aim_heat"], 32, AMBER, 4, true)
-				_text(ap + Vector2(-62, -26), "СБИТЬ РАКЕТУ", ac, 15)
+				_text(ap + Vector2(-62, -26), "НАВЕДЕНИЕ" if weapon == HEAVY and s["aim_lock"] < 1 else "СБИТЬ РАКЕТУ", ac, 15)
 	var soon := 1e9
 	var coming := 0
 	var antirad := 0

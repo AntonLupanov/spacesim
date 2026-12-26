@@ -338,7 +338,7 @@ static void testCombat() {
     const int still = gun(false), moving = gun(true);
     std::printf("рельсотрон с 20 км: без тяги попадает %d%%, по рывкам %d%%\n", still, moving);
     CHECK(still >= 75 && moving <= 35, "рельсотрон: %d %d", still, moving);
-    // Роли оружия: автопушка сильна вблизи и слаба вдали, лазер кораблю почти не вредит.
+    // Роли оружия: автопушка и лазер сильны вблизи и слабы вдали; вплотную лазер немного уступает пушке.
     auto harm = [&](int weapon, double range) { // доля корпуса за 5 с огня по цели без тяги
         Sim s(a.terrain);
         s.startCanyonApproach(-40000, 9000);
@@ -358,9 +358,9 @@ static void testCombat() {
         }
         return 1 - d.f[1].hull;
     };
-    const double cannonNear = harm(CANNON, 2000), cannonFar = harm(CANNON, 10000), laser = harm(LASER, 3000);
-    std::printf("урон кораблю за 5 с: автопушка с 2 км %.2f, с 10 км %.2f, лазер с 3 км %.2f\n", cannonNear, cannonFar, laser);
-    CHECK(cannonNear > 0.5 && cannonFar < 0.15 && laser < 0.1, "роли оружия: %g %g %g", cannonNear, cannonFar, laser);
+    const double cannonNear = harm(CANNON, 2000), cannonFar = harm(CANNON, 10000), laser = harm(LASER, 2000), laserFar = harm(LASER, 7000);
+    std::printf("урон кораблю за 5 с: автопушка с 2 км %.2f, с 10 км %.2f, лазер с 2 км %.2f, с 7 км %.2f\n", cannonNear, cannonFar, laser, laserFar);
+    CHECK(cannonNear > 0.5 && cannonFar < 0.15 && laser > 0.6 * cannonNear && laser < cannonNear && laserFar < 0.2, "роли оружия: %g %g %g %g", cannonNear, cannonFar, laser, laserFar);
     // Активная защита: летящий прямо корабль сбивает большинство одиночных ракет. Противник при этом не висит.
     int down = 0, sent = 0;
     double coasting = 0, all = 0;
@@ -393,8 +393,37 @@ static void testCombat() {
     CHECK(down * 10 >= sent * 6, "сбито %d из %d", down, sent);
     CHECK(coasting < all * 0.7, "противник висит без тяги");
     // Лазер и залп. Летим без тяги, стреляем лазером, как только ракета подошла. Два — отбиваем, три и больше — нет.
-    int full[5] = {};
+    // Тяжёлый: одна установка — одна ракета, потом долгая зарядка; две установки — две.
+    int full[5] = {}, big[3][4] = {};
     double apart = 1e9;
+    for (int guns = 1; guns <= 2; ++guns)
+        for (int n = 1; n <= 3; ++n)
+            for (int k = 0; k < 12; ++k) {
+                Sim s(a.terrain);
+                s.startCanyonApproach(-40000, 8000);
+                CombatParams p;
+                p.seeSilent = 1e6;
+                Combat d(s, p, uint32_t(k + 1), Loadout::make(0, std::vector<int>(size_t(guns), HEAVY)), Loadout::make(2, {MISSILE, MISSILE, MISSILE, MISSILE}));
+                const Vec3 up = normalize(s.s.r), f = normalize(s.s.v - up * dot(s.s.v, up)), side = cross(f, up);
+                const double ang = k * 6.2831853 / 12;
+                d.enemy.s.r = normalize(s.s.r + (f * std::cos(ang) + side * std::sin(ang)) * (15000 + 1000 * k)) * (length(s.s.r) + 3000);
+                d.enemy.s.v = s.s.v + normalize(s.s.r - d.enemy.s.r) * 200;
+                Input me, foe;
+                Command mine, fire;
+                fire.launch = mine.atMissile = true;
+                fire.salvo = n;
+                mine.weapon = HEAVY;
+                while (d.t < 60 && (d.t < 1 || !d.missiles.empty())) {
+                    me.hold = Hold::Face;
+                    me.face = d.aim(0, HEAVY, true);
+                    mine.fire = d.incoming(0);
+                    d.step(1 / 60.0, me, mine, foe, fire);
+                    fire.launch = false;
+                }
+                for (auto& e : d.events) big[guns][n] += e.side == 0 && e.kind == "shotdown";
+            }
+    std::printf("тяжёлый лазер сбил за 12 залпов из 1, 2 и 3 ракет: один — %d, %d, %d; два — %d, %d, %d\n", big[1][1], big[1][2], big[1][3], big[2][1], big[2][2], big[2][3]);
+    CHECK(big[1][1] >= 10 && big[1][3] <= 14 && big[2][2] >= 18 && big[2][3] <= 26, "тяжёлый лазер по ракетам");
     for (int n = 1; n <= 4; ++n)
         for (int k = 0; k < 24; ++k) {
             Sim s(a.terrain);

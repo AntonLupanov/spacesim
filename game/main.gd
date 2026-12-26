@@ -430,7 +430,7 @@ func _gun() -> bool:
 		return false
 	var on := (flying and armed and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or Input.is_physical_key_pressed(KEY_ENTER) or Input.is_joy_button_pressed(0, JOY_BUTTON_A)
 	# Вслепую снаряд не попадёт: расчёт врёт на десятки метров. Радар включаем сами.
-	if on and weapon != LASER and not radar and not fs["foe_live"] and not fs["aim_missile"] and fs["aim_ok"]:
+	if on and not radar and not fs["foe_live"] and not fs["aim_missile"] and fs["aim_ok"]:
 		radar = true
 		silent = false
 		hud.say("Цель не видна: включаю радар (Y — выключить)", hud.AMBER)

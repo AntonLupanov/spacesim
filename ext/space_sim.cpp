@@ -127,6 +127,12 @@ void SpaceSim::combat_start(const Dictionary& c, int seed, const Dictionary& min
     num("laser_range", p.laserRange);
     num("laser_kill", p.laserKill);
     num("laser_hull", p.laserHull);
+    num("laser_near", p.laserNear);
+    num("laser_alert", p.laserAlert);
+    num("heavy_near", p.heavyNear);
+    num("heavy_kill", p.heavyKill);
+    num("heavy_lock", p.heavyLock);
+    num("heavy_shot", p.heavyShot);
     num("laser_time", p.laserTime);
     num("laser_charge", p.laserCharge);
     num("laser_cone", p.laserCone);
@@ -255,12 +261,14 @@ Dictionary SpaceSim::combat_state() {
     const Vec3 lead = c.aim(0, order.weapon, order.atMissile);
     d["aim"] = gv(b.toFixed(lead, world.t));
     const sim::Missile* inc = c.incoming(0);
-    const bool at_inc = inc && ((order.atMissile && order.weapon != sim::HEAVY && !sim::isMissile(order.weapon)) || order.weapon == sim::LASER);
+    const bool at_inc = c.shotAt(0, order.weapon, order.atMissile) != nullptr;
     d["aim_missile"] = at_inc;
     d["incoming"] = inc != nullptr;
     d["aim_heat"] = inc ? inc->heat : 0.0;
     d["aim_dist"] = sim::length((at_inc ? inc->s.r : c.predicted(0).r) - world.s.r);
     d["aim_ok"] = !sim::isMissile(order.weapon) && c.inCone(0, order.weapon, order.atMissile);
+    d["aim_lock"] = std::min(1.0, me.lock / c.par.heavyLock); // тяжёлый лазер ведёт ракету
+    d["spot"] = c.spot(order.weapon, sim::length(c.predicted(0).r - world.s.r)); // доля урона лазера на этой дальности
     d["gun_range"] = c.range(order.weapon);
     d["under_fire"] = c.underFire(0);
     PackedVector3Array shots, shells, pulses; // пары точек: снаряд и хвост следа
@@ -364,7 +372,7 @@ sim::Vec3 SpaceSim::fight_nose() {
         return sim::normalize(n);
     }
     const double range = sim::isMissile(order.weapon) ? 0 : fight->range(order.weapon);
-    return order.atMissile || order.weapon == sim::LASER || sim::length(to) < range ? fight->aim(0, order.weapon, order.atMissile) : to; // вблизи сразу в точку упреждения
+    return fight->shotAt(0, order.weapon, order.atMissile) || sim::length(to) < range ? fight->aim(0, order.weapon, order.atMissile) : to; // вблизи сразу в точку упреждения
 }
 
 double SpaceSim::advance(double dt, double warp) {
