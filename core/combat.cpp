@@ -11,7 +11,6 @@ const std::vector<Preset>& presets() {
         {"Прожигатель", "Тяжёлые лазеры не промахиваются и не дают спрятаться", 0, {HEAVY, HEAVY, MISSILE, ANTIRAD}},
         {"Штурмовик", "Сбивайте ракеты лазером, подходите вплотную, бейте автопушками", 1, {CANNON, CANNON, CANNON, LASER, MISSILE, MISSILE}},
         {"Ракетчик", "Залп из четырёх ракет лазером не отбить", 2, {LASER, MISSILE, MISSILE, MISSILE, MISSILE}},
-        {"Невидимка", "Прячьтесь в тишине; кто включит радар, получит противорадарные", 2, {CANNON, MISSILE, MISSILE, ANTIRAD, ANTIRAD}},
     };
     return all;
 }
@@ -684,16 +683,27 @@ void Pilot::adapt(const Loadout& l) {
             fleeRange = 25000;
             if (ace) salvo = 1, launchEvery = 2; // чередой: пока цель уходит от одной ракеты, подлетает следующая
         }
-        if (steady && l.count[ANTIRAD] && l.count[CANNON]) { // разгоняется и подкрадывается по инерции в тишине
+        if (steady && l.count[ANTIRAD] && l.count[CANNON]) { // от автопушек отходит, а лишние противорадарные меняет на обычные
             keep = 35000;
-            rush = 700;
-            rushTo = 4000;
-            glide = 100;
             swapRockets = true;
         }
         radarShot = l.count[ANTIRAD] == 0;
         pause = l.count[ANTIRAD] ? 10 : 0;
     }
+}
+
+// Тихий подход: разгон, дальше по инерции в тишине. Годится любому кораблю, но дистанция у каждого своя.
+void Pilot::sneak(const Loadout& l) {
+    const int tubes = l.count[MISSILE] + l.count[ANTIRAD];
+    if (rush <= 0) {
+        rush = 700;
+        rushTo = l.count[PULSE] ? 14000 : l.count[RAIL] ? 10000 : l.count[CANNON] ? 4000 : 12000;
+        // Рельсотроном отбивается и на подходе, остальным к автопушкам приближаться незачем.
+        wary = l.count[PULSE] || !l.count[RAIL];
+        keep = 35000;
+    }
+    glide = 100;
+    if (tubes >= 4) radarShot = false; // подсветка выдала бы
 }
 
 void Pilot::control(const Combat& c, double dt, Input& in, Command& cmd) {
@@ -817,7 +827,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
     } else {
         if (me.painted) paintedAt = c.t;
         if (swapRockets && me.missiles(ANTIRAD) > 0 && c.t - paintedAt > 20) cmd.load = MISSILE;
-        // Против автопушек рывок «Невидимки» — самоубийство: отходит и пускает ракеты чередой, как ракетчик.
+        // С двумя видами ракет против автопушек: отходит и пускает их чередой, как ракетчик.
         const bool chain = swapRockets && c.f[1 - side].load.count[CANNON] > 1;
         const bool good = me.track.known && me.track.error < 2500;
         // Противорадарную пускаем, только пока радар противника включён.
@@ -827,11 +837,11 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         const bool follow = mixed && sinceLaunch > 1 && sinceLaunch < 8 && me.loaded(other) > 0 && (other == MISSILE || me.painted);
         if (follow) rocket = other;
         // Рывок к цели: меньше времени на 6–30 км, где достаёт рельсотрон, и тормозит так, чтобы не проскочить.
-        const bool rushing = rush > 0 && !chain && me.track.known && lost < 20 && dist > rushTo;
+        const bool rushing = rush > 0 && !(wary && c.f[1 - side].load.count[CANNON] > 1) && me.track.known && lost < 20 && dist > rushTo;
         const double speed = length(vs), alt = clampd((3500 - clear) / 4000, -1, 1);
         // Штурмовик идёт вплотную (класс корабля виден): отходим, далеко по цели с тягой не стреляем, ракеты бережём для близкой дистанции.
         const double opening = dot(foe.v - s.s.v, dir);
-        if (keep > 0 && me.track.live && c.f[1 - side].load.count[CANNON] > 1 && dist < keep && opening < -rushed) pressed = 15;
+        if (keep > 0 && me.track.live && c.f[1 - side].load.count[CANNON] >= scare && dist < keep && opening < -rushed) pressed = 15;
         const double every = chain ? 2 : launchEvery, fleeRange = chain ? 25000 : this->fleeRange;
         const bool flees = pressed > 0;
         const double press = flees ? std::min(pressRange, fleePress) : pressRange;

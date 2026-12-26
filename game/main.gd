@@ -280,9 +280,12 @@ func _restart() -> void:
 		if foe.get("random", false):
 			foe = catalog["presets"].pick_random().duplicate()
 			foe["level"] = his.get("level", 1)
+			foe["tactic"] = his.get("tactic", 0)
+		var tactic := int(foe.get("tactic", 0))
+		foe["sneak"] = tactic == 1 or (tactic == 2 and randf() < 0.5)
 		sim.combat_start(cfg.get("combat", {}), duel_seed, mine, foe)
 		weapon = sim.combat_state()["arms"][0]["weapon"]
-		_log("комплект: %s; противник (%s): %s" % [_kit(mine), menu.LEVELS[int(foe.get("level", 1))], "случайный" if his.get("random", false) else _kit(foe)])
+		_log("комплект: %s; противник (%s, %s): %s" % [_kit(mine), menu.LEVELS[int(foe.get("level", 1))], "тактика случайная" if tactic == 2 else menu.TACTICS[tactic].to_lower(), "случайный" if his.get("random", false) else _kit(foe)])
 	else:
 		sim.combat_stop()
 	hud.fight = {}

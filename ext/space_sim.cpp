@@ -191,6 +191,7 @@ void SpaceSim::combat_start(const Dictionary& c, int seed, const Dictionary& min
     num("enemy_reaction", foe_pilot.reaction);
     my_pilot.adapt(own);
     foe_pilot.adapt(foe); // стиль боя по оружию; числа ниже, если они есть в файле, важнее
+    if (bool(his.get("sneak", false))) foe_pilot.sneak(foe);
     num("enemy_gun_every", foe_pilot.gunEvery);
     num("enemy_launch_every", foe_pilot.launchEvery);
     num("enemy_salvo_skill", foe_pilot.salvoSkill);

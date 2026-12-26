@@ -8,12 +8,14 @@ const SLOT := ["Осевое", "Курсовое", "Шахта"]
 const RANDOM := "Случайный набор"
 const CUSTOM := "Свой набор"
 const LEVELS := ["Новичок", "Опытный", "Ас"]
+const TACTICS := ["Открытый бой", "Тихий подход", "Случайная"]
 const SAVE := "user://loadout.json"
 
 var cat := {}
 var sides := [] # для каждой стороны: {preset, hull, box, slots, note}
 var back: Button
 var level: OptionButton # навык противника
+var tactic: OptionButton # как он подходит
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
@@ -75,7 +77,7 @@ func _side(i: int) -> Control:
 		m.add_theme_constant_override("margin_" + s, 18)
 	panel.add_child(m)
 	var v := VBoxContainer.new()
-	v.custom_minimum_size = Vector2(400, 430)
+	v.custom_minimum_size = Vector2(400, 470)
 	v.add_theme_constant_override("separation", 8)
 	m.add_child(v)
 	var head := Label.new()
@@ -87,6 +89,10 @@ func _side(i: int) -> Control:
 		for n in LEVELS:
 			level.add_item(n)
 		level.select(1)
+		tactic = _line(v, "Тактика")
+		for n in TACTICS:
+			tactic.add_item(n)
+		tactic.set_item_tooltip(1, "Разгоняется, гасит двигатель и подкрадывается в тишине")
 	var preset := _line(v, "Набор")
 	for p in cat["presets"]:
 		preset.add_item(p["name"])
@@ -162,6 +168,7 @@ func choice(i: int) -> Dictionary:
 	var c := _kit(i)
 	if i == 1:
 		c["level"] = level.selected
+		c["tactic"] = tactic.selected
 	return c
 
 func _kit(i: int) -> Dictionary:
@@ -193,6 +200,7 @@ func _load() -> void:
 		return
 	if v[1] is Dictionary:
 		level.select(clampi(int(v[1].get("level", 1)), 0, 2))
+		tactic.select(clampi(int(v[1].get("tactic", 0)), 0, 2))
 	for i in 2:
 		if not v[i] is Dictionary:
 			continue

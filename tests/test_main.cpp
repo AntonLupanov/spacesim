@@ -639,9 +639,10 @@ static void testCombat() {
         CHECK(p.finish == (level > 0) && p.saveRockets == (level > 0), "«Глушитель», уровень %d: не бережёт ракеты для оглушённого", level);
         CHECK(p.usePulse == (level > 0) && (p.keep > 0) == (level > 0) && (p.combo > 0) == (level > 0), "«Глушитель», уровень %d: связка %d, отход %g", level, int(p.usePulse), p.keep);
     }
-    // «Прожигатель» и «Невидимка» с опытного уровня идут к снайперу, а не висят под его рельсотронами.
-    for (int kit : {2, 5}) {
+    // К снайперу умеют подойти и «Прожигатель», и штурмовик, который крадётся в тишине.
+    for (int kit : {2, 3}) {
         int won = 0;
+        double hush = 0;
         for (int k = 0; k < 24; ++k) {
             Sim s(a.terrain);
             s.startCanyonApproach(-44000 + 1500 * (k / 2), 4200 + 300 * (k / 2));
@@ -652,18 +653,23 @@ static void testCombat() {
                 l[i] = Loadout::make(x.hull, x.weapons);
                 p[i].setLevel(1);
                 p[i].adapt(l[i]);
+                if (i == k % 2 && kit == 3) p[i].sneak(l[i]);
             }
             Combat d(s, {}, uint32_t(k + 1), l[0], l[1]);
+            double quiet = 0;
             Input i0, i1;
             Command c0, c1;
             while (!d.over() && d.t < 300) {
                 p[0].control(d, 1 / 60.0, i0, c0);
                 p[1].control(d, 1 / 60.0, i1, c1);
                 d.step(1 / 60.0, i0, c0, i1, c1);
+                quiet += d.f[k % 2].silent;
             }
+            hush += quiet / (d.t * 60) / 24;
             won += d.winner == k % 2;
         }
         std::printf("%s против снайпера: %d из 24\n", presets()[size_t(kit)].name, won);
+        CHECK(kit != 3 || hush > 0.25, "тихий подход не тихий: %g", hush);
         CHECK(won >= 3, "%s снова проигрывает снайперу: %d из 24", presets()[size_t(kit)].name, won);
     }
     // И снайпер не должен быть беззащитен: отходит и стреляет, пока штурмовик сближается.
