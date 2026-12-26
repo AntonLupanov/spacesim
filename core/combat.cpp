@@ -658,6 +658,8 @@ void Pilot::adapt(const Loadout& l) {
         }
         if (steady && sniper) { // отходит от штурмовика и бережёт время для выстрелов
             keep = 35000;
+            // Дальше 20 км от снаряда успевают уйти маневровыми; импульсной пушке нужно ещё ближе.
+            hold = l.count[PULSE] ? 15000 : 20000;
             if (!l.count[PULSE]) gunRadar = 1;
             if (ace) { // Ас не только убегает, но и отстреливается, а ракетами по одной сбивает штурмовику разгон
                 returnFire = 5.5;
@@ -704,6 +706,7 @@ void Pilot::sneak(const Loadout& l) {
         keep = 35000;
     }
     glide = 100;
+    hold = 0; // подход в тишине сам решает, где остановиться
     if (tubes >= 4) radarShot = false; // подсветка выдала бы
 }
 
@@ -845,6 +848,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         if (keep > 0 && me.track.live && c.f[1 - side].load.count[CANNON] >= scare && dist < keep && opening < -rushed) pressed = 15;
         const double every = chain ? 2 : launchEvery, fleeRange = chain ? 25000 : this->fleeRange;
         const bool flees = pressed > 0;
+        const bool holding = hold > 0 && me.track.known && c.f[1 - side].load.count[CANNON] < 2; // от штурмовика не держится, а убегает
         const double press = flees ? std::min(pressRange, fleePress) : pressRange;
         const bool finishing = finish && stunned; // цель не увернётся и не бросит ловушку
         if (good && dist < (finishing ? 28000 : flees ? std::min(launchRange, fleeRange) : launchRange) && dist > 3000 && (sinceLaunch > every || follow || (finishing && sinceLaunch > 1)) && (!saveRockets || finishing || me.ammo(PULSE) == 0) && me.loaded(rocket) > 0) {
@@ -864,6 +868,16 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             && (!me.track.burning || c.f[1 - side].stun > 0 || (dist < press && me.ammo(RAIL) > 4));
         if ((shoot || pulseReady || burnReady) && !cmd.launch) {
             mood = "выстрел";
+            burnLeft = 0;
+        } else if (holding && lost < 60 && !cmd.launch && [&] {
+                       // Скорость сближения тем меньше, чем ближе выгодная дистанция. Мелкие отклонения терпим: без тяги можно стрелять и прятаться.
+                       const double off = clampd((dist - hold) / 15, -holdSpeed, holdSpeed) + opening;
+                       return shifting = std::fabs(off) > (shifting ? 40 : 130);
+                   }()) {
+            const double off = clampd((dist - hold) / 15, -holdSpeed, holdSpeed) + opening;
+            mood = off > 0 ? "сближение" : "отход";
+            const Vec3 along = normalize(dir * (off > 0 ? 1.0 : -1.0) + up * alt * 0.4 + normalize(cross(dir, up)) * (std::fmod(c.t + 5 * side, 14.0) < 7 ? 0.3 : -0.3));
+            want = speed > flee && dot(vs, along) > 0 ? normalize(along - vs * (dot(vs, along) / dot(vs, vs))) : along;
             burnLeft = 0;
         } else if (flees && me.track.known && lost < 20 && dist < keep && opening < fleeAt && !cmd.launch) {
             mood = "отход";
@@ -895,7 +909,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         } else if (gunfight) {
             mood = "ближний бой"; // нос на цель, корабль смещается вбок маневровыми
             close = true;
-        } else if (lost < 120 && (pulse -= dt) < 0) {
+        } else if ((!holding || lost > 60) && lost < 120 && (pulse -= dt) < 0) {
             // Не висим: каждые несколько секунд короткий рывок с новым курсом — вперёд, вбок или прочь, если подошли вплотную.
             mood = "атака";
             side2 = std::sin(c.t * 5 + side) > 0 ? 1 : -1;

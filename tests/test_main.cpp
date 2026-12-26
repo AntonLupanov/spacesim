@@ -639,6 +639,35 @@ static void testCombat() {
         CHECK(p.finish == (level > 0) && p.saveRockets == (level > 0), "«Глушитель», уровень %d: не бережёт ракеты для оглушённого", level);
         CHECK(p.usePulse == (level > 0) && (p.keep > 0) == (level > 0) && (p.combo > 0) == (level > 0), "«Глушитель», уровень %d: связка %d, отход %g", level, int(p.usePulse), p.keep);
     }
+    // Снайпер и «Глушитель» держат выгодную дистанцию, а не висят далеко: раньше половина их боёв кончалась ничьей.
+    {
+        double apart = 0, n = 0;
+        int ended = 0;
+        for (int k = 0; k < 8; ++k) {
+            Sim s(a.terrain);
+            s.startCanyonApproach(-44000 + 2500 * k, 4200 + 400 * k);
+            const Loadout l0 = Loadout::make(presets()[1].hull, presets()[1].weapons), l1 = Loadout::make(presets()[0].hull, presets()[0].weapons);
+            Pilot p0(0), p1(1);
+            p0.setLevel(2);
+            p1.setLevel(2);
+            p0.adapt(l0);
+            p1.adapt(l1);
+            CHECK(p0.hold > 0 && p0.hold < p1.hold, "«Глушителю» нужно ближе, чем снайперу: %g и %g", p0.hold, p1.hold);
+            Combat d(s, {}, uint32_t(k + 1), l0, l1);
+            Input i0, i1;
+            Command c0, c1;
+            while (!d.over() && d.t < 400) {
+                p0.control(d, 1 / 60.0, i0, c0);
+                p1.control(d, 1 / 60.0, i1, c1);
+                d.step(1 / 60.0, i0, c0, i1, c1);
+                if (d.t > 60) apart += length(d.enemy.s.r - s.s.r), ++n;
+            }
+            ended += d.over();
+        }
+        std::printf("«Глушитель» — снайпер: дистанция %.0f км, закончено боёв %d из 8\n", apart / std::max(1.0, n) / 1000, ended);
+        CHECK(n == 0 || apart / n < 32000, "дистанцию не держат: %g", apart / n);
+        CHECK(ended >= 6, "бои не заканчиваются: %d из 8", ended);
+    }
     // Снайпер подсвечивает радаром того, кто крадётся без тяги, и потому стреляет чаще, чем вслепую.
     int flashes[2] = {};
     for (int k = 0; k < 24; ++k) {
