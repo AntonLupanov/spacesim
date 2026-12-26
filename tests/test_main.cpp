@@ -630,6 +630,29 @@ static void testCombat() {
     }
     std::printf("снайпер отбился от штурмовика: %d из 16\n", held);
     CHECK(held >= 3, "снайпер беззащитен против штурмовика: %d из 16", held);
+    // Ас-снайпер отстреливается под ракетами, а не только убегает.
+    int shots[2] = {};
+    for (int k = 0; k < 24; ++k) {
+        Sim s(a.terrain);
+        s.startCanyonApproach(-40000 + 1500 * (k / 2 % 9), 5000 + 400 * (k / 2 % 7));
+        const Loadout l0 = Loadout::make(presets()[3].hull, presets()[3].weapons), l1 = Loadout::make(presets()[0].hull, presets()[0].weapons);
+        Pilot p0(0), p1(1);
+        p0.setLevel(2);
+        p1.setLevel(2);
+        p0.adapt(l0);
+        p1.adapt(l1);
+        if (k % 2 == 0) p1.returnFire = 0, p1.stand = false;
+        Combat d(s, {}, uint32_t(k / 2 + 1), l0, l1);
+        Command c0, c1;
+        while (!d.over() && d.t < 200) {
+            p0.control(d, 1 / 60.0, i0, c0);
+            p1.control(d, 1 / 60.0, i1, c1);
+            d.step(1 / 60.0, i0, c0, i1, c1);
+        }
+        shots[k % 2] += 20 - d.f[1].slugs;
+    }
+    std::printf("выстрелов снайпера: без навыка %d, с навыком %d\n", shots[0], shots[1]);
+    CHECK(shots[1] > shots[0] * 1.15, "Ас-снайпер не отстреливается: %d против %d", shots[1], shots[0]);
 }
 
 int main() {

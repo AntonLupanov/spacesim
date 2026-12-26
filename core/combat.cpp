@@ -599,7 +599,7 @@ void Pilot::setLevel(int level) {
     laserUse = std::array<double, 3>{0.3, 0.6, 0.9}[size_t(level)];
     weave = std::array<double, 3>{0.8, 0.88, 0.95}[size_t(level)];
     steady = mixed = level > 0;
-    single = level > 1;
+    single = ace = level > 1;
     jinkPause = std::array<double, 3>{{2, 1, 0.4}}[size_t(level)];
     pressRange = level > 0 ? 30000 : 0;
     if (level > 0) searchAfter = level > 1 ? 8 : 15, searchEvery = 20;
@@ -619,6 +619,7 @@ void Pilot::adapt(const Loadout& l) {
         pause = 6;
         if (steady && l.count[RAIL] == far) { // отходит от штурмовика и бережёт время для выстрелов
             keep = 35000;
+            if (ace) returnFire = 5.5, stand = true; // Ас не только убегает, но и отстреливается
         }
     } else if (l.count[CANNON] && tubes < 4) { // идёт вплотную
         standoff = 2000;
@@ -689,6 +690,9 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             // Обманутая ловушкой важна, только если других нет.
             if (tg < 20 && (!th || (m.decoy < 0) > (th->decoy < 0) || ((m.decoy < 0) == (th->decoy < 0) && tg < th->tgo))) th = &m;
         }
+    // Отстреливается: орудие готово, цель видна и по ней есть смысл стрелять.
+    const bool ready = useGun && me.track.live && me.has(RAIL) && me.gunWait(RAIL) < 1 && me.ammo(RAIL) > 0 && dist < gunRange && me.heat < 0.8
+        && (!me.track.burning || c.f[1 - side].stun > 0 || (dist < std::min(pressRange, fleePress) && me.ammo(RAIL) > 4));
     Vec3 want, slide; // куда ускоряться маршевым и холодным газом
     hide = calm = false;
     const Missile* burnAt = nullptr;
@@ -742,6 +746,12 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         } else if (tg > breakAt && th->decoy < 0 && useGun && me.has(HEAVY) && !me.heavyDrained && luck < skill) {
             burnAt = th; // тяжёлым — издалека, до рывка
         }
+        if (returnFire > 0 && ready && tg > returnFire) {
+            mood = "отстрел";
+            hide = false;
+            burnAt = nullptr;
+            want = {};
+        }
     } else {
         const bool good = me.track.known && me.track.error < 2500;
         // Противорадарную пускаем, только пока радар противника включён.
@@ -757,7 +767,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         const double opening = dot(foe.v - s.s.v, dir);
         if (keep > 0 && me.track.live && c.f[1 - side].load.count[CANNON] > 1 && dist < keep && opening < -rushed) pressed = 15;
         const bool flees = pressed > 0;
-        const double press = flees ? std::min(pressRange, 20000.0) : pressRange;
+        const double press = flees ? std::min(pressRange, fleePress) : pressRange;
         if (good && dist < (flees ? std::min(launchRange, 12000.0) : launchRange) && dist > 3000 && (sinceLaunch > launchEvery || follow) && me.loaded(rocket) > 0) {
             mood = "пуск";
             cmd.launch = true;
@@ -828,7 +838,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         }
     }
     // По нам стреляют из рельсотрона: рывки вбок. Последние секунды до ракеты важнее.
-    const bool shotAt = evade && fired > 0 && !(rush > 0 && dist > rushTo && !th) && !low && !(steady && close) && (!th || length(s.s.r - th->s.r) > 15000);
+    const bool shotAt = evade && fired > 0 && !(stand && ready) && !(rush > 0 && dist > rushTo && !th) && !low && !(steady && close) && (!th || length(s.s.r - th->s.r) > 15000);
     if (shotAt) {
         // Сторону держим весь обстрел: разворот кормой вперёд занял бы дольше, чем летит снаряд.
         if (jink < -5) {
@@ -879,7 +889,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         } else if (useGun && me.track.live && me.heat < 0.8 && !cmd.launch) {
             // Импульсной пушкой глушим, рельсотроном бьём того, кто летит без тяги или оглушён, лазером — когда заряжен.
             // Опытный близкую цель обстреливает и на тяге, но последние снаряды бережёт для верного выстрела.
-            const bool idle = !me.track.burning || c.f[1 - side].stun > 0 || (dist < (pressed > 0 ? std::min(pressRange, 20000.0) : pressRange) && me.ammo(RAIL) > 4);
+            const bool idle = !me.track.burning || c.f[1 - side].stun > 0 || (dist < (pressed > 0 ? std::min(pressRange, fleePress) : pressRange) && me.ammo(RAIL) > 4);
             int w = -1;
             if (me.has(RAIL) && dist < gunRange && idle && me.gunWait(RAIL) <= 0) w = RAIL;
             if (me.has(PULSE) && dist < c.par.pulseRange * 0.7 && c.f[1 - side].stun <= 0 && me.gunWait(PULSE) <= 0) w = PULSE;
