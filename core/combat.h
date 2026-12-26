@@ -20,6 +20,7 @@ struct CombatParams {
     double coldGasRefill = 3;        // м/с за секунду: вне тихого режима запас пополняется из общего топлива
     int tubeLoad = 2;                // ракет на одну пусковую шахту, вместе с той, что уже в ней
     double tubeReload = 40;          // с, перезарядка шахты
+    double tubeSwap = 40;            // с, замена головок наведения: ракеты одинаковые, поэтому годится весь погреб
     double salvoSpread = 250;        // м, на столько ракеты одного залпа расходятся от прямой на цель
     int decoys = 8, kaz = 4;
     int foeDecoys = -1;              // у противника; -1 — столько же, сколько у игрока
@@ -103,14 +104,16 @@ struct Track { // что сторона знает о противнике
 struct Command { // разовые команды и переключатели
     bool launch = false, decoy = false, silent = false, radar = false, fire = false;
     int weapon = RAIL;       // чем стрелять по fire; по launch — вид ракет, всё остальное значит обычные
+    int load = -1;           // каким видом ракет зарядить все шахты; -1 — не менять
     int salvo = 1;           // ракет в пуске; 0 — из всех заряженных шахт
     bool atMissile = false;  // рельсотрон и автопушка целятся в ближайшую ракету, а не в корабль
 };
-struct Tube { int type = MISSILE, left = 0; double wait = 0; }; // left — ракет вместе с той, что в шахте
+struct Tube { int type = MISSILE; bool full = true; double wait = 0; }; // full — ракета в шахте или заряжается; остальные лежат в общем погребе
 struct Fighter {
     Sim* ship = nullptr;
     Loadout load;
     std::vector<Tube> tubes;
+    int stock[WEAPONS] = {}; // ракеты в погребе, по видам
     double stun = 0; // с, сколько ещё не работает управление
     Track track;
     bool silent = false, radar = false, overheated = false, alive = true;
@@ -131,9 +134,10 @@ struct Fighter {
     int lockOn = 0;                    // какую
     Vec3 beamTo;                       // где он кончается
 
-    int missiles(int type) const { int n = 0; for (auto& x : tubes) if (x.type == type) n += x.left; return n; }
-    int loaded(int type) const { int n = 0; for (auto& x : tubes) n += x.type == type && x.left > 0 && x.wait <= 0; return n; }
-    double tubeWait(int type) const { double w = 1e9; for (auto& x : tubes) if (x.type == type && x.left > 0) w = std::min(w, x.wait); return w > 1e8 ? 0 : w; }
+    int missiles(int type) const { int n = stock[type]; for (auto& x : tubes) n += x.full && x.type == type; return n; }
+    int tubesOf(int type) const { int n = 0; for (auto& x : tubes) n += x.full && x.type == type; return n; }
+    int loaded(int type) const { int n = 0; for (auto& x : tubes) n += x.type == type && x.full && x.wait <= 0; return n; }
+    double tubeWait(int type) const { double w = 1e9; for (auto& x : tubes) if (x.type == type && x.full) w = std::min(w, x.wait); return w > 1e8 ? 0 : w; }
     double harm() const { return load.hull < 0 ? 1 : HULLS[load.hull].harm; }
     double gunWait(int w) const; // до готовности ближайшего осевого орудия
     int ammo(int w) const;       // 1 у лазеров: патроны им не нужны
@@ -164,6 +168,7 @@ public:
     CombatParams par;
     Sim enemy;
     Fighter f[2];
+    void reload(int side, int type); // сменить вид ракет во всех шахтах
     std::vector<Missile> missiles;
     std::vector<Decoy> decoys;
     std::vector<Slug> slugs;
@@ -234,6 +239,7 @@ public:
     bool single = false;     // штурмовиком пускает ракеты вдогонку по одной: от каждой цель уклоняется отдельно и теряет ход
     bool usePulse = false;   // импульсную пушку готовит так же, как рельсотрон: выстрел важнее манёвра
     double combo = 0;        // с: глушит, только если рельсотрон зарядится за это время, чтобы сразу добить; 0 — глушит всегда
+    bool swapRockets = false; // меняет ракеты в шахтах: против того, кто не включает радар, противорадарные бесполезны
     double glide = 0;        // м/с: набрав скорость с такой точностью, дальше идёт к цели в тишине; 0 — на тяге до конца
     double heavyAt = 20000;  // м, с какой дистанции бьёт тяжёлым лазером: дальше пятно расплывается и заряд тратится зря
     bool burnFirst = false;  // заряженный тяжёлый лазер важнее манёвра
@@ -271,6 +277,7 @@ private:
     double calmAt = -1e9; // когда последний раз уклонялись
     int threat = 0; // от какой ракеты уклоняемся: сторону выбираем один раз
     bool gliding = false;
+    double paintedAt = -1e9;
     bool brake = false, hide = false;
     Vec3 burnDir;
 };

@@ -154,6 +154,7 @@ void SpaceSim::combat_start(const Dictionary& c, int seed, const Dictionary& min
     num("decoy_regain", p.decoyRegain);
     cnt("tube_load", p.tubeLoad);
     num("tube_reload", p.tubeReload);
+    num("tube_swap", p.tubeSwap);
     num("salvo_spread", p.salvoSpread);
     cnt("enemy_decoys", p.foeDecoys);
     num("laser_warm", p.laserWarm);
@@ -213,6 +214,7 @@ void SpaceSim::combat_command(bool launch, bool decoy, bool silent, bool radar, 
     order.silent = silent;
     order.radar = radar;
 }
+void SpaceSim::combat_reload(int type) { order.load = type; }
 Dictionary SpaceSim::combat_state() {
     Dictionary d;
     if (!fight) return d;
@@ -231,12 +233,13 @@ Dictionary SpaceSim::combat_state() {
     d["signature"] = me.signature;
     Array arms; // установленное оружие по порядку клавиш: осевое, курсовое, ракеты
     for (int w : {sim::PULSE, sim::RAIL, sim::HEAVY, sim::LASER, sim::CANNON, sim::MISSILE, sim::ANTIRAD}) {
-        if (!me.load.count[w]) continue;
-        const bool rocket = sim::isMissile(w), beam = w == sim::LASER || w == sim::HEAVY;
+        const bool rocket = sim::isMissile(w);
+        if (!me.load.count[w] && !(rocket && me.missiles(w))) continue;
+        const bool beam = w == sim::LASER || w == sim::HEAVY;
         Dictionary x;
         x["weapon"] = w;
         x["name"] = String::utf8(WEAPON_NAMES[w]);
-        x["count"] = me.load.count[w];
+        x["count"] = rocket ? me.tubesOf(w) : me.load.count[w];
         x["left"] = me.ammo(w);
         x["loaded"] = rocket ? me.loaded(w) : 0;
         x["wait"] = rocket ? me.tubeWait(w) : beam || w == sim::CANNON ? 0.0 : me.gunWait(w);
@@ -391,6 +394,7 @@ double SpaceSim::advance(double dt, double warp) {
             foe_pilot.control(*fight, h, theirs, ct);
             fight->step(h, mine, cm, theirs, ct);
             order.launch = order.decoy = false;
+            order.load = -1;
             left -= h;
         }
         return warp;
@@ -801,6 +805,7 @@ void SpaceSim::_bind_methods() {
     ClassDB::bind_method(D_METHOD("in_combat"), &SpaceSim::in_combat);
     ClassDB::bind_method(D_METHOD("combat_command", "launch", "decoy", "silent", "radar", "fire", "weapon", "at_missile", "salvo"), &SpaceSim::combat_command);
     ClassDB::bind_method(D_METHOD("catalog"), &SpaceSim::catalog);
+    ClassDB::bind_method(D_METHOD("combat_reload", "type"), &SpaceSim::combat_reload);
     ClassDB::bind_method(D_METHOD("combat_state"), &SpaceSim::combat_state);
     ClassDB::bind_method(D_METHOD("max_warp"), &SpaceSim::max_warp);
     ClassDB::bind_method(D_METHOD("drawn"), &SpaceSim::drawn);

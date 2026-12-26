@@ -56,7 +56,10 @@ Combat::Combat(Sim& player, const CombatParams& p, uint32_t seed, const Loadout&
     for (int i = 0; i < 2; ++i) {
         const Loadout& l = f[i].load = i ? his : mine;
         for (int w : {MISSILE, ANTIRAD})
-            for (int n = 0; n < l.count[w]; ++n) f[i].tubes.push_back({w, p.tubeLoad + (l.hull < 0 ? 0 : HULLS[l.hull].spare), 0});
+            for (int n = 0; n < l.count[w]; ++n) {
+                f[i].tubes.push_back({w, true, 0});
+                f[i].stock[w] += p.tubeLoad + (l.hull < 0 ? 0 : HULLS[l.hull].spare) - 1;
+            }
         f[i].decoys = i && p.foeDecoys >= 0 ? p.foeDecoys : p.decoys;
         f[i].kaz = p.kaz;
         f[i].coldGas = p.coldGasDv;
@@ -227,7 +230,27 @@ void Combat::prepare(int side, Input& in, const Command& c0, double dt) {
         }
     }
     shoot(side, c, dt);
+    if (isMissile(c.load) && a.alive && a.damage[SYS_LAUNCHER] < 0.8) reload(side, c.load);
     if (c.launch && a.alive && a.damage[SYS_LAUNCHER] < 0.8 && a.track.known) launch(side, c);
+}
+
+// Обычная и противорадарная ракеты отличаются только головкой. Меняем её у всех сразу, но шахты это время не стреляют.
+void Combat::reload(int side, int type) {
+    Fighter& a = f[side];
+    const int other = type == ANTIRAD ? MISSILE : ANTIRAD;
+    a.stock[type] += a.stock[other];
+    a.stock[other] = 0;
+    int n = 0;
+    for (Tube& x : a.tubes) {
+        if (x.full && x.type == type) continue;
+        if (!x.full) {
+            if (a.stock[type] <= 0) continue;
+            --a.stock[type];
+        }
+        x = {type, true, par.tubeSwap};
+        ++n;
+    }
+    if (n) say(side, "reload", n, a.ship->s.r);
 }
 
 // Залп: из каждой заряженной шахты по одной ракете, в полёте они расходятся в стороны.
@@ -242,8 +265,9 @@ void Combat::launch(int side, const Command& c) {
     int k = 0;
     for (Tube& tube : a.tubes) {
         if (k >= n) break;
-        if (tube.type != type || tube.left <= 0 || tube.wait > 0) continue;
-        --tube.left;
+        if (tube.type != type || !tube.full || tube.wait > 0) continue;
+        tube.full = a.stock[type] > 0;
+        a.stock[type] -= tube.full;
         tube.wait = par.tubeReload;
         Missile m;
         m.id = nextId++;
@@ -665,6 +689,7 @@ void Pilot::adapt(const Loadout& l) {
             rush = 700;
             rushTo = 4000;
             glide = 100;
+            swapRockets = true;
         }
         radarShot = l.count[ANTIRAD] == 0;
         pause = l.count[ANTIRAD] ? 10 : 0;
@@ -790,6 +815,10 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             want = {};
         }
     } else {
+        if (me.painted) paintedAt = c.t;
+        if (swapRockets && me.missiles(ANTIRAD) > 0 && c.t - paintedAt > 20) cmd.load = MISSILE;
+        // Против автопушек рывок «Невидимки» — самоубийство: отходит и пускает ракеты чередой, как ракетчик.
+        const bool chain = swapRockets && c.f[1 - side].load.count[CANNON] > 1;
         const bool good = me.track.known && me.track.error < 2500;
         // Противорадарную пускаем, только пока радар противника включён.
         int rocket = me.painted && me.loaded(ANTIRAD) ? ANTIRAD : MISSILE;
@@ -798,19 +827,20 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         const bool follow = mixed && sinceLaunch > 1 && sinceLaunch < 8 && me.loaded(other) > 0 && (other == MISSILE || me.painted);
         if (follow) rocket = other;
         // Рывок к цели: меньше времени на 6–30 км, где достаёт рельсотрон, и тормозит так, чтобы не проскочить.
-        const bool rushing = rush > 0 && me.track.known && lost < 20 && dist > rushTo;
+        const bool rushing = rush > 0 && !chain && me.track.known && lost < 20 && dist > rushTo;
         const double speed = length(vs), alt = clampd((3500 - clear) / 4000, -1, 1);
         // Штурмовик идёт вплотную (класс корабля виден): отходим, далеко по цели с тягой не стреляем, ракеты бережём для близкой дистанции.
         const double opening = dot(foe.v - s.s.v, dir);
         if (keep > 0 && me.track.live && c.f[1 - side].load.count[CANNON] > 1 && dist < keep && opening < -rushed) pressed = 15;
+        const double every = chain ? 2 : launchEvery, fleeRange = chain ? 25000 : this->fleeRange;
         const bool flees = pressed > 0;
         const double press = flees ? std::min(pressRange, fleePress) : pressRange;
         const bool finishing = finish && stunned; // цель не увернётся и не бросит ловушку
-        if (good && dist < (finishing ? 28000 : flees ? std::min(launchRange, fleeRange) : launchRange) && dist > 3000 && (sinceLaunch > launchEvery || follow || (finishing && sinceLaunch > 1)) && (!saveRockets || finishing || me.ammo(PULSE) == 0) && me.loaded(rocket) > 0) {
+        if (good && dist < (finishing ? 28000 : flees ? std::min(launchRange, fleeRange) : launchRange) && dist > 3000 && (sinceLaunch > every || follow || (finishing && sinceLaunch > 1)) && (!saveRockets || finishing || me.ammo(PULSE) == 0) && me.loaded(rocket) > 0) {
             mood = "пуск";
             cmd.launch = true;
             cmd.weapon = rocket;
-            cmd.salvo = finishing ? 0 : salvo;
+            cmd.salvo = finishing ? 0 : chain ? 1 : salvo;
             sinceLaunch = follow ? 8 : 0;
             lastRocket = rocket;
             burnLeft = 3; // меняем курс: по пуску нас заметили

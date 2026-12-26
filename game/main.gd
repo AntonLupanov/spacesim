@@ -371,6 +371,7 @@ func _unhandled_input(e: InputEvent) -> void:
 						decoy = true
 					else:
 						hud.say("Ловушек нет", hud.AMBER)
+			KEY_J: _swap()
 			KEY_G: _silent(not silent)
 			KEY_Y:
 				if fight:
@@ -405,6 +406,26 @@ func _weapon(n: int) -> void:
 	if w == weapon and (w == MISSILE or w == ANTIRAD):
 		salvo_all = not salvo_all
 	weapon = w
+
+# Все шахты — выбранным видом ракет, а если он уже везде, то другим.
+func _swap() -> void:
+	if not fight or fs.is_empty() or sim.get_bot() or fs["stun"] > 0:
+		return
+	var tubes := {MISSILE: 0, ANTIRAD: 0}
+	for a in fs["arms"]:
+		if a["weapon"] in tubes: tubes[a["weapon"]] = a["count"]
+	if tubes[MISSILE] + tubes[ANTIRAD] == 0:
+		hud.say("Ракет нет", hud.AMBER)
+		return
+	if fs["damage"][3] >= 0.8:
+		hud.say("Пусковая разбита", hud.RED)
+		return
+	var to := weapon if weapon in tubes else MISSILE
+	var other := ANTIRAD if to == MISSILE else MISSILE
+	if tubes[other] == 0: to = other
+	sim.combat_reload(to)
+	weapon = to
+	hud.say("Шахты заряжаются: %s" % ("противорадарные" if to == ANTIRAD else "обычные ракеты"), hud.GREEN)
 
 func _arm() -> Dictionary:
 	for a in fs["arms"]:

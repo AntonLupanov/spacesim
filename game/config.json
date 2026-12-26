@@ -14,7 +14,7 @@
   "combat": {
     "see_engine": 250000, "see_idle": 90000, "see_silent": 15000, "see_radar": 300000, "radar_range": 120000,
     "silent_time": 240, "cool_time": 60, "cold_gas_g": 0.25, "cold_gas_dv": 150, "cold_gas_refill": 3,
-    "tube_load": 2, "tube_reload": 40, "salvo_spread": 250, "decoys": 8, "kaz": 4,
+    "tube_load": 2, "tube_reload": 40, "tube_swap": 40, "salvo_spread": 250, "decoys": 8, "kaz": 4,
     "missile_accel_g": 25, "missile_delta_v": 2700, "missile_spread": 0.07, "missile_blind": 1.8, "engine_loss": 0.5, "missile_closing": 2200,
     "seeker_engine": 80000, "seeker_idle": 30000, "seeker_silent": 4000,
     "decoy_time": 8, "decoy_reload": 4, "decoy_coast": 0.65, "decoy_thrust": 0.35, "decoy_regain": 0.4,

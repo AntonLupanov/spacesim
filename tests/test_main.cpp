@@ -474,6 +474,11 @@ static void testCombat() {
         fire.weapon = ANTIRAD;
         d.step(1 / 60.0, {}, fire, {}, {});
         CHECK(d.missiles.size() == 4 && d.missiles[3].antirad, "противорадарная из своей шахты");
+        // Смена головок: весь запас становится другим видом, ракеты не теряются, шахты ждут.
+        const int all = d.f[0].missiles(MISSILE) + d.f[0].missiles(ANTIRAD);
+        d.reload(0, ANTIRAD);
+        CHECK(d.f[0].missiles(ANTIRAD) == all && d.f[0].missiles(MISSILE) == 0 && d.f[0].tubesOf(ANTIRAD) == 4 && d.f[0].loaded(ANTIRAD) == 0,
+              "смена ракет: было %d, стало %d", all, d.f[0].missiles(ANTIRAD));
     }
     // Противорадарная: по включённому радару попадает сквозь ловушки, выключенный радар и манёвр уводят её.
     auto antirad = [&](bool off) {
