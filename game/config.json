@@ -21,7 +21,7 @@
     "slugs": 10, "slug_speed": 10000, "slug_range": 60000, "slug_reload": 16, "slug_scatter": 0.00015, "slug_damage": 0.2, "slug_heat": 0.15, "slug_missile_hit": 8,
     "laser_range": 8000, "laser_kill": 1.1, "laser_hull": 0.15, "laser_near": 2500, "laser_alert": 8, "laser_time": 5, "laser_charge": 25, "laser_cone": 0.6, "laser_heat": 0.03, "laser_warm": 0.06,
     "heavy_range": 25000, "heavy_hull": 0.1, "heavy_near": 10000, "heavy_kill": 0.8, "heavy_lock": 1.5, "heavy_shot": 0.7, "heavy_warm": 0.15, "heavy_time": 4, "heavy_charge": 40, "heavy_heat": 0.05,
-    "pulses": 10, "pulse_speed": 4000, "pulse_range": 25000, "pulse_reload": 10, "pulse_hit": 25, "pulse_stun": 3, "pulse_heat": 0.1,
+    "pulses": 10, "pulse_speed": 10000, "pulse_range": 25000, "pulse_reload": 10, "pulse_hit": 25, "pulse_stun": 3, "pulse_heat": 0.1,
     "shells": 800, "shell_speed": 2500, "shell_range": 20000, "shell_rate": 20, "shell_scatter": 0.004, "shell_damage": 0.01, "shell_missile_hit": 0.8, "shell_heat": 0.015,
     "kaz_range": 150, "debris": 0.35
   },

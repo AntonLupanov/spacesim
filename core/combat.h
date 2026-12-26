@@ -60,7 +60,7 @@ struct CombatParams {
     double heavyCone = 0.05, heavyHeat = 0.05;   // радиан; тепло стрелка за секунду
     // Импульсная пушка: урона почти нет, но попадание на время отключает всё управление кораблём.
     int pulses = 10;                             // на одно орудие
-    double pulseSpeed = 4000, pulseRange = 25000, pulseReload = 10, pulseScatter = 0.0003;
+    double pulseSpeed = 10000, pulseRange = 25000, pulseReload = 10, pulseScatter = 0.0003;
     double pulseHit = 25, pulseStun = 3;         // м; с
     double pulseDamage = 0.02, pulseHeat = 0.1;
     // Автопушка — ближний бой: много снарядов с разбросом.
