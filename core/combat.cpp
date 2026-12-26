@@ -599,6 +599,7 @@ void Pilot::setLevel(int level) {
     laserUse = std::array<double, 3>{0.3, 0.6, 0.9}[size_t(level)];
     weave = std::array<double, 3>{0.8, 0.88, 0.95}[size_t(level)];
     steady = mixed = level > 0;
+    single = level > 1;
     jinkPause = std::array<double, 3>{{2, 1, 0.4}}[size_t(level)];
     pressRange = level > 0 ? 30000 : 0;
     if (level > 0) searchAfter = level > 1 ? 8 : 15, searchEvery = 20;
@@ -628,6 +629,7 @@ void Pilot::adapt(const Loadout& l) {
         gentle = 0.4;
         laserUse = std::max(laserUse, 0.7);
         launchRange = 15000;
+        if (single) salvo = 1, launchEvery = 7, launchRange = 22000;
     } else { // залпы с подсветкой радаром
         standoff = 16000;
         radarShot = l.count[ANTIRAD] == 0;
