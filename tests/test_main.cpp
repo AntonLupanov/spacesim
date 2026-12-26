@@ -470,7 +470,7 @@ static void testCombat() {
         d.step(1 / 60.0, {}, fire, {}, {});
         CHECK(d.missiles.size() == 3 && d.f[0].loaded(MISSILE) == 0 && d.f[0].tubeWait(MISSILE) > 20, "залп из трёх шахт: %d", int(d.missiles.size()));
         d.step(1 / 60.0, {}, fire, {}, {});
-        CHECK(d.missiles.size() == 3 && d.f[0].missiles(MISSILE) == 3 * (d.par.tubeLoad - 1), "до перезарядки пуска нет");
+        CHECK(d.missiles.size() == 3 && d.f[0].missiles(MISSILE) == 3 * (d.par.tubeLoad + HULLS[2].spare - 1), "до перезарядки пуска нет");
         fire.weapon = ANTIRAD;
         d.step(1 / 60.0, {}, fire, {}, {});
         CHECK(d.missiles.size() == 4 && d.missiles[3].antirad, "противорадарная из своей шахты");
@@ -630,6 +630,34 @@ static void testCombat() {
     }
     std::printf("снайпер отбился от штурмовика: %d из 16\n", held);
     CHECK(held >= 3, "снайпер беззащитен против штурмовика: %d из 16", held);
+    // Три класса должны быть примерно равны. Старты случайные: на нескольких постоянных счёт зависит от удачи.
+    for (int level : {1, 2})
+        for (auto [x, y] : {std::pair<int, int>{4, 3}, {4, 0}, {0, 3}}) {
+            int won = 0, lost = 0;
+            for (int k = 0; k < 24; ++k) {
+                Sim s(a.terrain);
+                const double u = std::fmod(k * 0.618034, 1.0), w = std::fmod(k * 0.414214, 1.0);
+                s.startCanyonApproach(-45000 + 20000 * u, 4000 + 4000 * w);
+                const Loadout l0 = Loadout::make(presets()[size_t(x)].hull, presets()[size_t(x)].weapons), l1 = Loadout::make(presets()[size_t(y)].hull, presets()[size_t(y)].weapons);
+                const bool swap = k % 2;
+                Pilot p0(0), p1(1);
+                p0.setLevel(level);
+                p1.setLevel(level);
+                p0.adapt(swap ? l1 : l0);
+                p1.adapt(swap ? l0 : l1);
+                Combat d(s, {}, uint32_t(k + 1), swap ? l1 : l0, swap ? l0 : l1);
+                Command c0, c1;
+                while (!d.over() && d.t < 400) {
+                    p0.control(d, 1 / 60.0, i0, c0);
+                    p1.control(d, 1 / 60.0, i1, c1);
+                    d.step(1 / 60.0, i0, c0, i1, c1);
+                }
+                won += d.winner == (swap ? 1 : 0);
+                lost += d.winner == (swap ? 0 : 1);
+            }
+            std::printf("равновесие, уровень %d: %s — %s %d : %d\n", level, presets()[size_t(x)].name, presets()[size_t(y)].name, won, lost);
+            CHECK(won >= 4 && lost >= 4, "классы не равны: %d против %d", won, lost);
+        }
     // Снаряд рельсотрона прошивает броню, снаряд автопушки она ослабляет.
     double loss[2][2] = {};
     for (int hull = 0; hull < 2; ++hull)

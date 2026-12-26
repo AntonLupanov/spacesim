@@ -2,7 +2,7 @@
 #include <array>
 
 namespace sim {
-const Hull HULLS[3] = {{"Снайпер", {2, 0, 2}, 1}, {"Штурмовик", {0, 4, 2}, 0.6}, {"Ракетчик", {0, 1, 4}, 1}};
+const Hull HULLS[3] = {{"Снайпер", {2, 0, 2}, 1, 0}, {"Штурмовик", {0, 4, 2}, 0.6, 0}, {"Ракетчик", {0, 1, 4}, 1, 2}};
 
 const std::vector<Preset>& presets() {
     static const std::vector<Preset> all = {
@@ -56,7 +56,7 @@ Combat::Combat(Sim& player, const CombatParams& p, uint32_t seed, const Loadout&
     for (int i = 0; i < 2; ++i) {
         const Loadout& l = f[i].load = i ? his : mine;
         for (int w : {MISSILE, ANTIRAD})
-            for (int n = 0; n < l.count[w]; ++n) f[i].tubes.push_back({w, p.tubeLoad, 0});
+            for (int n = 0; n < l.count[w]; ++n) f[i].tubes.push_back({w, p.tubeLoad + (l.hull < 0 ? 0 : HULLS[l.hull].spare), 0});
         f[i].decoys = i && p.foeDecoys >= 0 ? p.foeDecoys : p.decoys;
         f[i].kaz = p.kaz;
         f[i].coldGas = p.coldGasDv;
@@ -640,6 +640,11 @@ void Pilot::adapt(const Loadout& l) {
         if (single) salvo = 1, launchEvery = 7, launchRange = 22000;
     } else { // залпы с подсветкой радаром
         standoff = 16000;
+        if (steady && l.count[MISSILE] > 2) { // от штурмовика отходит, чтобы успеть перезарядить шахты
+            keep = 35000;
+            fleeRange = 25000;
+            if (ace) salvo = 1, launchEvery = 2; // чередой: пока цель уходит от одной ракеты, подлетает следующая
+        }
         radarShot = l.count[ANTIRAD] == 0;
         pause = l.count[ANTIRAD] ? 10 : 0;
     }

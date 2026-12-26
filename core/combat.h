@@ -77,7 +77,7 @@ inline bool isMissile(int w) { return w == MISSILE || w == ANTIRAD; }
 // Места под оружие. Осевое — отдача идёт через центр масс; курсовое — у носа; шахта — для ракет.
 enum Mount { AXIAL, NOSE, TUBE, MOUNTS };
 inline int mountOf(int w) { return isMissile(w) ? TUBE : w == LASER || w == CANNON ? NOSE : AXIAL; }
-struct Hull { const char* name; int slots[MOUNTS]; double harm; }; // harm — какая доля урона проходит через броню; рельсотрона это не касается
+struct Hull { const char* name; int slots[MOUNTS]; double harm; int spare; }; // harm — какая доля урона проходит через броню; рельсотрона это не касается; spare — лишние ракеты на каждую шахту
 extern const Hull HULLS[3]; // снайпер, штурмовик, ракетчик
 struct Loadout {
     int hull = -1;
