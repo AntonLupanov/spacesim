@@ -607,6 +607,28 @@ static void testCombat() {
     }
     std::printf("штурмовик дошёл до снайпера: %d из 12\n", reach);
     CHECK(reach >= 9, "штурмовик не доходит до снайпера: %d из 12", reach);
+    // И снайпер не должен быть беззащитен: отходит и стреляет, пока штурмовик сближается.
+    int held = 0;
+    for (int k = 0; k < 16; ++k) {
+        Sim s(a.terrain);
+        s.startCanyonApproach(-40000 + 1500 * (k % 9), 5000 + 400 * (k % 7));
+        const Loadout l0 = Loadout::make(presets()[3].hull, presets()[3].weapons), l1 = Loadout::make(presets()[0].hull, presets()[0].weapons);
+        Pilot p0(0), p1(1);
+        p0.setLevel(2);
+        p1.setLevel(2);
+        p0.adapt(l0);
+        p1.adapt(l1);
+        Combat d(s, {}, uint32_t(k + 1), l0, l1);
+        Command c0, c1;
+        while (!d.over() && d.t < 400) {
+            p0.control(d, 1 / 60.0, i0, c0);
+            p1.control(d, 1 / 60.0, i1, c1);
+            d.step(1 / 60.0, i0, c0, i1, c1);
+        }
+        held += d.winner == 1;
+    }
+    std::printf("снайпер отбился от штурмовика: %d из 16\n", held);
+    CHECK(held >= 3, "снайпер беззащитен против штурмовика: %d из 16", held);
 }
 
 int main() {
