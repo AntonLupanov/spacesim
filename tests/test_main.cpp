@@ -639,6 +639,33 @@ static void testCombat() {
         CHECK(p.finish == (level > 0) && p.saveRockets == (level > 0), "«Глушитель», уровень %d: не бережёт ракеты для оглушённого", level);
         CHECK(p.usePulse == (level > 0) && (p.keep > 0) == (level > 0) && (p.combo > 0) == (level > 0), "«Глушитель», уровень %d: связка %d, отход %g", level, int(p.usePulse), p.keep);
     }
+    // Снайпер подсвечивает радаром того, кто крадётся без тяги, и потому стреляет чаще, чем вслепую.
+    int flashes[2] = {};
+    for (int k = 0; k < 24; ++k) {
+        Sim s(a.terrain);
+        s.startCanyonApproach(-44000 + 1500 * (k / 2), 4200 + 300 * (k / 2));
+        const Loadout l0 = Loadout::make(presets()[1].hull, presets()[1].weapons), l1 = Loadout::make(presets()[0].hull, presets()[0].weapons);
+        Pilot p0(0), p1(1);
+        p0.setLevel(2);
+        p1.setLevel(2);
+        p0.adapt(l0);
+        p1.adapt(l1);
+        p0.sneak(l0);
+        CHECK(p1.gunRadar > 0 && p0.gunRadar == 0, "подсветка для рельсотрона не у того: %g и %g", p1.gunRadar, p0.gunRadar);
+        if (k % 2) p1.gunRadar = 0;
+        Combat d(s, {}, uint32_t(k / 2 + 1), l0, l1);
+        Input i0, i1;
+        Command c0, c1;
+        const int full = d.f[1].slugs;
+        while (!d.over() && d.t < 60) {
+            p0.control(d, 1 / 60.0, i0, c0);
+            p1.control(d, 1 / 60.0, i1, c1);
+            d.step(1 / 60.0, i0, c0, i1, c1);
+        }
+        flashes[k % 2] += full - d.f[1].slugs;
+    }
+    std::printf("выстрелов снайпера по крадущемуся за минуту: %.1f, без подсветки радаром %.1f\n", flashes[0] / 12.0, flashes[1] / 12.0);
+    CHECK(flashes[0] > flashes[1] * 1.15, "подсветка не помогает снайперу стрелять: %d против %d", flashes[0], flashes[1]);
     // К снайперу умеют подойти и «Прожигатель», и штурмовик, который крадётся в тишине.
     for (int kit : {2, 3}) {
         int won = 0;

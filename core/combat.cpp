@@ -658,6 +658,7 @@ void Pilot::adapt(const Loadout& l) {
         }
         if (steady && sniper) { // отходит от штурмовика и бережёт время для выстрелов
             keep = 35000;
+            if (!l.count[PULSE]) gunRadar = 1;
             if (ace) { // Ас не только убегает, но и отстреливается, а ракетами по одной сбивает штурмовику разгон
                 returnFire = 5.5;
                 stand = true;
@@ -931,6 +932,8 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         want = jink > 0 ? jinkDir : Vec3{};
         hide = calm = false;
     }
+    // Кто крадётся без тяги, летит предсказуемо: осветить радаром на время выстрела — и рельсотрон достанет.
+    if (gunRadar > 0 && useGun && me.has(RAIL) && me.gunWait(RAIL) < 1 && dist < gunRange && me.heat < 0.8 && (lost > gunRadar || me.track.byRadar)) radarLeft = std::max(radarLeft, 0.5);
     if (radarShot)
         for (auto& m : c.missiles)
             if (m.owner == side && m.decoy < 0) radarLeft = std::max(radarLeft, 0.5);
