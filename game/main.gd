@@ -598,7 +598,7 @@ func _event(e: Dictionary) -> void:
 		"contact": if me: hud.say("Противник обнаружен: %s" % _len(v), hud.GREEN)
 		"lost": if me: hud.say("Противник потерян", hud.AMBER)
 		"stunned":
-			hud.say("Импульс! Управление отключено на %.0f с" % v if me else "Противник оглушён на %.0f с" % v, hud.RED if me else hud.GREEN)
+			hud.say("Импульс! Управление отключено на %.0f с" % v if me else "Противник оглушён на %.0f с: ракеты и рельсотрон!" % v, hud.RED if me else hud.GREEN)
 			fview.flash(pos, 160, 0.7, Color(0.8, 0.5, 1.0))
 			if me: shake = 1.0
 		"pulse_gun": if not me and fs["foe_true"].length() < 30000: hud.say("Противник стреляет импульсной пушкой: уходите вбок", hud.RED)

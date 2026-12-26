@@ -415,7 +415,7 @@ void Combat::sense(double dt) {
 
 void Combat::hit(int side, const Missile& m, double speed) {
     Fighter& a = f[side];
-    if (a.kaz <= 0) {
+    if (a.kaz <= 0 || (a.stun > 0 && par.pulseKaz)) { // оглушённому активная защита не помогает
         a.hull = 0;
         a.alive = false;
         say(side, "direct", speed, a.ship->s.r);
@@ -620,9 +620,10 @@ void Pilot::adapt(const Loadout& l) {
         gunRange = 55000;
         gunEvery = 0;
         pause = 6;
-        if (steady && sniper && l.count[PULSE]) { // глушит, когда рельсотрон почти заряжен, и сразу добивает
-            usePulse = true;
-            combo = 2;
+        if (steady && l.count[PULSE]) { // бережёт ракеты до оглушения и глушит, когда рельсотрон скоро зарядится
+            finish = saveRockets = true;
+            usePulse = sniper;
+            combo = 8;
         }
         if (steady && sniper) { // отходит от штурмовика и бережёт время для выстрелов
             keep = 35000;
@@ -789,11 +790,12 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         if (keep > 0 && me.track.live && c.f[1 - side].load.count[CANNON] > 1 && dist < keep && opening < -rushed) pressed = 15;
         const bool flees = pressed > 0;
         const double press = flees ? std::min(pressRange, fleePress) : pressRange;
-        if (good && dist < (flees ? std::min(launchRange, fleeRange) : launchRange) && dist > 3000 && (sinceLaunch > launchEvery || follow) && me.loaded(rocket) > 0) {
+        const bool finishing = finish && stunned; // цель не увернётся и не бросит ловушку
+        if (good && dist < (finishing ? 28000 : flees ? std::min(launchRange, fleeRange) : launchRange) && dist > 3000 && (sinceLaunch > launchEvery || follow || (finishing && sinceLaunch > 1)) && (!saveRockets || finishing || me.ammo(PULSE) == 0) && me.loaded(rocket) > 0) {
             mood = "пуск";
             cmd.launch = true;
             cmd.weapon = rocket;
-            cmd.salvo = salvo;
+            cmd.salvo = finishing ? 0 : salvo;
             sinceLaunch = follow ? 8 : 0;
             lastRocket = rocket;
             burnLeft = 3; // меняем курс: по пуску нас заметили

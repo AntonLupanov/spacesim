@@ -169,6 +169,8 @@ void SpaceSim::combat_start(const Dictionary& c, int seed, const Dictionary& min
     num("pulse_reload", p.pulseReload);
     num("pulse_hit", p.pulseHit);
     num("pulse_stun", p.pulseStun);
+    num("pulse_damage", p.pulseDamage);
+    if (c.has("pulse_kaz")) p.pulseKaz = bool(c["pulse_kaz"]);
     num("pulse_heat", p.pulseHeat);
     cnt("decoys", p.decoys);
     cnt("kaz", p.kaz);

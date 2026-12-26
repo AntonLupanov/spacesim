@@ -530,8 +530,27 @@ static void testCombat() {
             }
         };
         double stunned = 0, moved = 0;
-        duel(PULSE, 10000, 9, [&](Combat& d) { if (d.f[1].stun > 0) { stunned += 1 / 60.0; moved += d.f[1].throttle; } });
-        CHECK(stunned > 2.5 && moved == 0, "оглушение: %g с, тяга %g", stunned, moved);
+        duel(PULSE, 10000, 24, [&](Combat& d) { if (d.f[1].stun > 0) { stunned += 1 / 60.0; moved += d.f[1].throttle; } });
+        CHECK(stunned > 15 && stunned < 17 && moved == 0, "оглушение: %g с, тяга %g", stunned, moved);
+        // Оглушённого КАЗ не спасает, остальных спасает.
+        for (int off = 0; off < 2; ++off) {
+            Sim base(a.terrain);
+            base.startCanyonApproach(-40000, 6000);
+            Combat d(base, {}, 3, Loadout::make(0, {PULSE}), Loadout::make(0, {PULSE}));
+            d.f[1].stun = off ? 5 : 0;
+            Missile m;
+            m.id = 1;
+            m.owner = 0;
+            m.age = 60;
+            m.s = d.f[1].ship->s;
+            const Vec3 side = normalize(m.s.r) * 1.0;
+            m.s.r += side * 400;
+            m.s.v += side * -1000;
+            d.missiles.push_back(m);
+            Input i0, i1;
+            for (int k = 0; k < 60; ++k) d.step(1 / 60.0, i0, {}, i1, {});
+            CHECK(d.f[1].alive == !off && d.f[1].kaz == CombatParams{}.kaz - !off, "КАЗ, оглушён %d: цел %d", off, int(d.f[1].alive));
+        }
         double hull = 0;
         bool loud = false;
         duel(HEAVY, 10000, 30, [&](Combat& d) { hull = d.f[1].hull; loud |= d.f[1].overheated; });
@@ -612,6 +631,7 @@ static void testCombat() {
         Pilot p(0);
         p.setLevel(level);
         p.adapt(Loadout::make(presets()[1].hull, presets()[1].weapons));
+        CHECK(p.finish == (level > 0) && p.saveRockets == (level > 0), "«Глушитель», уровень %d: не бережёт ракеты для оглушённого", level);
         CHECK(p.usePulse == (level > 0) && (p.keep > 0) == (level > 0) && (p.combo > 0) == (level > 0), "«Глушитель», уровень %d: связка %d, отход %g", level, int(p.usePulse), p.keep);
     }
     // И снайпер не должен быть беззащитен: отходит и стреляет, пока штурмовик сближается.

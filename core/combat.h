@@ -58,11 +58,12 @@ struct CombatParams {
     double heavyKill = 0.8, heavyLock = 1.5, heavyShot = 0.7; // с облучения ракеты; с наведения на неё; доля заряда одного лазера за сбитую
     double heavyTime = 4, heavyCharge = 40;      // с работы; с полной зарядки
     double heavyCone = 0.05, heavyHeat = 0.05;   // радиан; тепло стрелка за секунду
-    // Импульсная пушка: урона почти нет, но попадание на время отключает всё управление кораблём.
+    // Импульсная пушка: попасть трудно, зато корабль надолго остаётся без управления и активной защиты, и его добивают ракетами.
     int pulses = 10;                             // на одно орудие
-    double pulseSpeed = 10000, pulseRange = 25000, pulseReload = 10, pulseScatter = 0.0003;
-    double pulseHit = 25, pulseStun = 3;         // м; с
-    double pulseDamage = 0.02, pulseHeat = 0.1;
+    double pulseSpeed = 5000, pulseRange = 25000, pulseReload = 30, pulseScatter = 0.0003;
+    double pulseHit = 25, pulseStun = 16;        // м; с
+    double pulseDamage = 0.08, pulseHeat = 0.1;
+    bool pulseKaz = true;                        // отключает и активную защиту: ракета попадает прямо в корабль
     // Автопушка — ближний бой: много снарядов с разбросом.
     int rounds = 800;                            // на один ствол
     double shellSpeed = 2500, shellRange = 20000, shellRate = 20; // м/с, м, выстрелов в секунду
@@ -233,6 +234,8 @@ public:
     bool single = false;     // штурмовиком пускает ракеты вдогонку по одной: от каждой цель уклоняется отдельно и теряет ход
     bool usePulse = false;   // импульсную пушку готовит так же, как рельсотрон: выстрел важнее манёвра
     double combo = 0;        // с: глушит, только если рельсотрон зарядится за это время, чтобы сразу добить; 0 — глушит всегда
+    bool finish = false;     // по оглушённому сразу пускает все заряженные ракеты
+    bool saveRockets = false; // не тратит ракеты до оглушения
     double pulseAt = 17500;  // м, с какой дистанции стреляет из импульсной пушки
     double fleeRange = 12000; // м, с какой дистанции пускает ракеты, пока отходит
     double fleePress = 20000; // м, то же, пока отходит от штурмовика
