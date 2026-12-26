@@ -619,6 +619,7 @@ void Pilot::adapt(const Loadout& l) {
     } else if (l.count[CANNON] && tubes < 4) { // идёт вплотную
         standoff = 2000;
         chase = true;
+        if (steady) rush = 700; // новичок подходит короткими рывками и долго висит под рельсотроном
         burnTime = 5;
         cruise = 700;
         gentle = 0.4;
@@ -743,6 +744,8 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         const int other = lastRocket == ANTIRAD ? MISSILE : ANTIRAD;
         const bool follow = mixed && sinceLaunch > 1 && sinceLaunch < 8 && me.loaded(other) > 0 && (other == MISSILE || me.painted);
         if (follow) rocket = other;
+        // Рывок к цели: меньше времени на 6–30 км, где достаёт рельсотрон, и тормозит так, чтобы не проскочить.
+        const bool rushing = rush > 0 && me.track.known && lost < 20 && dist > rushTo;
         const double speed = length(vs), alt = clampd((3500 - clear) / 4000, -1, 1);
         if (good && dist < launchRange && dist > 3000 && (sinceLaunch > launchEvery || follow) && me.loaded(rocket) > 0) {
             mood = "пуск";
@@ -755,10 +758,17 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             burnDir = normalize(cross(dir, up) * (int(c.t) % 2 ? 1.0 : -1.0) + up * alt * 0.5);
         }
         // Опытный вблизи не прерывает стрельбу ради рывков и держит нос на цели.
-        const bool gunfight = useGun && dist < cannonRange && me.track.live && me.has(CANNON) && me.heat < 0.8;
+        const bool gunfight = useGun && dist < (rush > 0 ? std::min(cannonRange, rushTo * 1.3) : cannonRange) && me.track.live && me.has(CANNON) && me.heat < 0.8;
         if (steady && gunfight && !cmd.launch) {
             mood = "ближний бой";
             close = true;
+            burnLeft = 0;
+        } else if (rushing && !cmd.launch) {
+            mood = "рывок к цели";
+            const double brakes = 0.6 * s.ship.maxAccelG * G0 * (1 - c.par.engineLoss * me.damage[SYS_ENGINE]);
+            const Vec3 flank = normalize(cross(dir, up)) * (std::fmod(c.t + 5 * side, 14.0) < 7 ? 1.0 : -1.0);
+            const Vec3 need = dir * std::min(rush, std::sqrt(2 * brakes * (dist - rushTo * 0.5))) - (s.s.v - foe.v);
+            want = normalize(need + (flank + up * alt * 0.5) * std::max(120.0, length(need) * 0.5));
             burnLeft = 0;
         } else if (burnLeft > 0) {
             want = burnDir;
@@ -796,7 +806,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         }
     }
     // По нам стреляют из рельсотрона: рывки вбок. Последние секунды до ракеты важнее.
-    const bool shotAt = evade && fired > 0 && !low && !(steady && close) && (!th || length(s.s.r - th->s.r) > 15000);
+    const bool shotAt = evade && fired > 0 && !(rush > 0 && dist > rushTo && !th) && !low && !(steady && close) && (!th || length(s.s.r - th->s.r) > 15000);
     if (shotAt) {
         // Сторону держим весь обстрел: разворот кормой вперёд занял бы дольше, чем летит снаряд.
         if (jink < -5) {
