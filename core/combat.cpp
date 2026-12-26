@@ -625,6 +625,14 @@ void Pilot::adapt(const Loadout& l) {
             usePulse = sniper;
             combo = 8;
         }
+        if (steady && l.count[HEAVY] == far) { // издалека лазер почти не жжёт: быстро подходит и тратит заряд вблизи, от штурмовика отходит
+            keep = 35000;
+            rush = 800;
+            rushTo = 8500;
+            heavyAt = 13000;
+            burnFirst = stand = true;
+            returnFire = 5.5;
+        }
         if (steady && sniper) { // отходит от штурмовика и бережёт время для выстрелов
             keep = 35000;
             if (ace) { // Ас не только убегает, но и отстреливается, а ракетами по одной сбивает штурмовику разгон
@@ -651,6 +659,12 @@ void Pilot::adapt(const Loadout& l) {
             keep = 35000;
             fleeRange = 25000;
             if (ace) salvo = 1, launchEvery = 2; // чередой: пока цель уходит от одной ракеты, подлетает следующая
+        }
+        if (steady && l.count[ANTIRAD] && l.count[CANNON]) { // разгоняется и подкрадывается по инерции в тишине
+            keep = 35000;
+            rush = 700;
+            rushTo = 4000;
+            glide = 100;
         }
         radarShot = l.count[ANTIRAD] == 0;
         pause = l.count[ANTIRAD] ? 10 : 0;
@@ -713,7 +727,8 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
     const bool stunned = c.f[1 - side].stun > 0;
     const bool comboReady = combo <= 0 || !me.has(RAIL) || me.ammo(RAIL) == 0 || me.gunWait(RAIL) < combo;
     const bool pulseReady = useGun && usePulse && me.track.live && me.has(PULSE) && me.gunWait(PULSE) < 1 && me.ammo(PULSE) > 0 && dist < pulseAt && !stunned && me.heat < 0.8 && comboReady;
-    const bool ready = pulseReady || (useGun && me.track.live && me.has(RAIL) && me.gunWait(RAIL) < 1 && me.ammo(RAIL) > 0 && dist < gunRange && me.heat < 0.8
+    const bool burnReady = burnFirst && useGun && me.track.live && me.has(HEAVY) && !me.heavyDrained && (me.heavyCharge > 0.9 || beaming) && dist < heavyAt && me.heat < 0.8;
+    const bool ready = pulseReady || burnReady || (useGun && me.track.live && me.has(RAIL) && me.gunWait(RAIL) < 1 && me.ammo(RAIL) > 0 && dist < gunRange && me.heat < 0.8
         && (!me.track.burning || c.f[1 - side].stun > 0 || (dist < std::min(pressRange, fleePress) && me.ammo(RAIL) > 4)));
     Vec3 want, slide; // куда ускоряться маршевым и холодным газом
     hide = calm = false;
@@ -806,7 +821,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         // Рельсотрон заряжен и цель видна: выстрел важнее манёвра. Пока он заряжается, отходим.
         const bool shoot = keep > 0 && useGun && me.track.live && me.has(RAIL) && me.gunWait(RAIL) < 1.5 && me.ammo(RAIL) > 0 && dist < gunRange && me.heat < 0.8
             && (!me.track.burning || c.f[1 - side].stun > 0 || (dist < press && me.ammo(RAIL) > 4));
-        if ((shoot || pulseReady) && !cmd.launch) {
+        if ((shoot || pulseReady || burnReady) && !cmd.launch) {
             mood = "выстрел";
             burnLeft = 0;
         } else if (flees && me.track.known && lost < 20 && dist < keep && opening < fleeAt && !cmd.launch) {
@@ -823,7 +838,9 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             const double brakes = 0.6 * s.ship.maxAccelG * G0 * (1 - c.par.engineLoss * me.damage[SYS_ENGINE]);
             const Vec3 flank = normalize(cross(dir, up)) * (std::fmod(c.t + 5 * side, 14.0) < 7 ? 1.0 : -1.0);
             const Vec3 need = dir * std::min(rush, std::sqrt(2 * brakes * (dist - rushTo * 0.5))) - (s.s.v - foe.v);
-            want = normalize(need + (flank + up * alt * 0.5) * std::max(120.0, length(need) * 0.5));
+            gliding = glide > 0 && length(need) < (gliding ? glide * 2 : glide);
+            if (gliding) mood = "тихий подход";
+            else want = normalize(need + (flank + up * alt * 0.5) * std::max(glide > 0 ? 0.0 : 120.0, length(need) * 0.5));
             burnLeft = 0;
         } else if (burnLeft > 0) {
             want = burnDir;
@@ -916,7 +933,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             int w = -1;
             if (me.has(RAIL) && dist < gunRange && idle && me.gunWait(RAIL) <= 0) w = RAIL;
             if (me.has(PULSE) && dist < pulseAt && comboReady && c.f[1 - side].stun <= 0 && me.gunWait(PULSE) <= 0) w = PULSE;
-            if (w < 0 && me.has(HEAVY) && dist < c.par.heavyRange * 0.8 && !me.heavyDrained && (me.heavyCharge > 0.9 || beaming)) w = HEAVY;
+            if (w < 0 && me.has(HEAVY) && dist < heavyAt && !me.heavyDrained && (me.heavyCharge > 0.9 || beaming)) w = HEAVY;
             if (w < 0 && me.has(LASER) && !me.has(CANNON) && c.spot(LASER, dist) > 0.2 && !me.drained && (me.charge > 0.6 || beaming)) w = LASER;
             beaming = w == HEAVY || w == LASER;
             if (w >= 0) {

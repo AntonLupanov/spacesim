@@ -634,6 +634,33 @@ static void testCombat() {
         CHECK(p.finish == (level > 0) && p.saveRockets == (level > 0), "«Глушитель», уровень %d: не бережёт ракеты для оглушённого", level);
         CHECK(p.usePulse == (level > 0) && (p.keep > 0) == (level > 0) && (p.combo > 0) == (level > 0), "«Глушитель», уровень %d: связка %d, отход %g", level, int(p.usePulse), p.keep);
     }
+    // «Прожигатель» и «Невидимка» с опытного уровня идут к снайперу, а не висят под его рельсотронами.
+    for (int kit : {2, 5}) {
+        int won = 0;
+        for (int k = 0; k < 24; ++k) {
+            Sim s(a.terrain);
+            s.startCanyonApproach(-44000 + 1500 * (k / 2), 4200 + 300 * (k / 2));
+            Loadout l[2];
+            Pilot p[2] = {Pilot(0), Pilot(1)};
+            for (int i = 0; i < 2; ++i) {
+                const Preset& x = presets()[i == k % 2 ? size_t(kit) : 0];
+                l[i] = Loadout::make(x.hull, x.weapons);
+                p[i].setLevel(1);
+                p[i].adapt(l[i]);
+            }
+            Combat d(s, {}, uint32_t(k + 1), l[0], l[1]);
+            Input i0, i1;
+            Command c0, c1;
+            while (!d.over() && d.t < 300) {
+                p[0].control(d, 1 / 60.0, i0, c0);
+                p[1].control(d, 1 / 60.0, i1, c1);
+                d.step(1 / 60.0, i0, c0, i1, c1);
+            }
+            won += d.winner == k % 2;
+        }
+        std::printf("%s против снайпера: %d из 24\n", presets()[size_t(kit)].name, won);
+        CHECK(won >= 3, "%s снова проигрывает снайперу: %d из 24", presets()[size_t(kit)].name, won);
+    }
     // И снайпер не должен быть беззащитен: отходит и стреляет, пока штурмовик сближается.
     // Проверяем опытных: Ас-штурмовик намеренно сильнее, он ещё и тормозит снайпера ракетами по одной.
     int held = 0;
