@@ -2,8 +2,11 @@ extends Control
 # Поверх всего, даже кабины: справка F1 и сообщения самой игры. Это не часть корабля.
 
 var hud: Control
+var hint := 10.0 # с: в начале напоминаем, где справка
 
-func _process(_dt: float) -> void:
+func _process(dt: float) -> void:
+	if visible: hint -= dt
+	if hud.show_help: hint = 0
 	queue_redraw()
 
 func _draw() -> void:
@@ -16,6 +19,9 @@ func _draw() -> void:
 		for i in h.size():
 			hud.write(self, Vector2(26, y + 12 + i * 21), h[i], Color(0.8, 0.85, 0.9), 15)
 		hud.write(self, Vector2(26, y - 16), "%d кадров/с" % Engine.get_frames_per_second(), Color(0.75, 0.85, 0.95), 15)
+	elif hint > 0:
+		draw_rect(Rect2(size.x / 2 - 85, 14, 170, 32), Color(0, 0, 0, 0.8))
+		hud.write(self, Vector2(size.x / 2 - 73, 36), "F1 — справка", Color(0.8, 0.85, 0.9), 18)
 	if hud.message != "":
 		var f := get_theme_default_font()
 		var w := f.get_string_size(hud.message, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
