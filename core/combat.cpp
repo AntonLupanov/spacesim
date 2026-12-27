@@ -618,8 +618,8 @@ void Combat::step(double dt, Input in0, const Command& c0, Input in1, const Comm
 void Pilot::setLevel(int level) {
     level = std::max(0, std::min(level, 2));
     reaction = std::array<double, 3>{1.5, 0.8, 0.4}[size_t(level)];
-    skill = std::array<double, 3>{0.4, 0.7, 0.95}[size_t(level)];
-    salvoSkill = std::array<double, 3>{0.6, 0.85, 0.95}[size_t(level)];
+    skill = std::array<double, 3>{0.2, 0.85, 0.95}[size_t(level)];
+    salvoSkill = std::array<double, 3>{0.2, 0.9, 0.95}[size_t(level)]; // ракеты опасны новичку, остальных только отвлекают и тормозят
     laserUse = std::array<double, 3>{0.3, 0.6, 0.9}[size_t(level)];
     weave = std::array<double, 3>{0.8, 0.88, 0.95}[size_t(level)];
     steady = mixed = level > 0;
@@ -632,6 +632,11 @@ void Pilot::setLevel(int level) {
 void Pilot::adapt(const Loadout& l) {
     const int far = l.count[RAIL] + l.count[PULSE] + l.count[HEAVY], tubes = l.count[MISSILE] + l.count[ANTIRAD];
     breakAt = 5 + reaction * 0.8; // свою задержку пилот знает и начинает раньше
+    if (steady) { // рывок длиннее и строго поперёк, ловушки до него: с тягой ракета их почти не путает с кораблём
+        breakAt = 7;
+        breakAway = 0.2;
+        decoyAt = 9;
+    }
     salvo = 0;
     launchEvery = 26;
     cannonRange = l.count[CANNON] ? 6000 : 0;
@@ -647,6 +652,7 @@ void Pilot::adapt(const Loadout& l) {
             finish = saveRockets = true;
             usePulse = sniper;
             combo = 8;
+            returnFire = 5.5; // выстрел важнее раннего рывка от ракеты: импульсный снаряд почти всегда один
         }
         if (steady && l.count[HEAVY] == far) { // издалека лазер почти не жжёт: быстро подходит и тратит заряд вблизи, от штурмовика отходит
             keep = 35000;
@@ -789,18 +795,18 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         mood = "уклонение";
         const Vec3 r = s.s.r - th->s.r, los = normalize(r);
         const double cl = dot(th->s.v - s.s.v, los), tg = length(r) / std::max(50.0, cl);
-        Vec3 lat = vs - los * dot(vs, los);
-        if (length(lat) < 20) lat = cross(los, up);
-        // Набрали много скорости — уклоняемся в обратную сторону, иначе унесёт от спутника.
-        const Vec3 flat = lat - up * dot(lat, up);
-        // Сторону не меняем до конца манёвра: разворот на полпути возвращает корабль под ракету.
-        if (threat != th->id) {
-            threat = th->id;
-            if (c.t - calmAt > 4) ++volley; // новый залп — новое решение, а не для каждой ракеты своё
-            brake = length(flat) > 300;
+        // Сторону выбираем одну на весь залп: разворот между ракетами возвращает корабль под следующую.
+        if (c.t - calmAt > 4) {
+            Vec3 flat = vs - los * dot(vs, los);
+            if (length(flat) < 20) flat = cross(los, up);
+            flat = flat - up * dot(flat, up);
+            // Набрали много скорости — уклоняемся в обратную сторону, иначе унесёт от спутника.
+            dodge = normalize(flat) * (length(flat) > 300 ? -1.0 : 1.0);
+            const double roll = std::sin(c.t * 12.9898 + side * 78.233) * 43758.5453;
+            luck = roll - std::floor(roll);
         }
-        lat = normalize(flat) * (brake ? -1.0 : 1.0) + up * (ahead < 2500 ? 0.7 : vv > 150 ? -0.5 : 0.0) + los * 0.4; // вбок и от ракеты: слабее удар обломков
-        lat = normalize(lat);
+        const Vec3 across = dodge + up * (ahead < 2500 ? 0.7 : vv > 150 ? -0.5 : 0.0);
+        const Vec3 lat = normalize(normalize(across - los * dot(across, los)) + los * breakAway);
         // Нос поперёк заранее, ловушка без тяги, потом короткий рывок до самого удара. Ракету, ушедшую на ловушку, не боимся.
         slide = lat;
         hide = true;
@@ -813,7 +819,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         int coming = 0;
         for (auto& m : c.missiles) coming += m.owner != side && m.seen[side] && m.decoy < 0;
         const bool beat = me.has(LASER) && coming <= 2;
-        const double luck = std::fmod(volley * 0.618034 + side * 0.31, 1.0), skill = beat ? this->skill : std::max(this->skill, salvoSkill);
+        const double skill = beat ? this->skill : std::max(this->skill, salvoSkill);
         if (tg < breakAt && th->decoy < 0 && luck < skill) {
             want = lat;
             hide = false;

@@ -31,9 +31,9 @@ const HELP_FIGHT := """Бой
 Автопушка — ближе 3 км. Противорадарная ракета летит на включённый радар, ловушек не замечает.
 J — сменить вид ракет во всех шахтах, 40 с: выбранный в списке, а если он уже заряжен, то другой.
 T — нос на цель оружия, Tab — целиться в корабль или в ракету
-Пробел — нос поперёк ракеты: полная тяга (Z) в последние 5 секунд уводит от неё
+Пробел — нос поперёк ракеты: полная тяга (Z) за 7 секунд и до самого удара уводит от неё
 V — нос против скорости относительно противника (тяга гасит её)
-F — ловушка (без тяги, за 8–4 с до удара), Y — радар, B — бот вместо вас
+F — ловушка (без тяги, за 11–7 с до удара, до рывка), Y — радар, B — бот вместо вас
 
 """
 const HELP := """Управление
@@ -239,15 +239,15 @@ func _draw_fight() -> void:
 		var beam: bool = s["has_laser"] and not s["drained"] and s["charge"] > 0.3 and coming < 3
 		if antirad > 0 and s["radar"]:
 			tip = "ИДЁТ НА РАДАР: ВЫКЛЮЧИТЕ (Y) И МЕНЯЙТЕ КУРС"
-		elif beam and soon < 10 and (weapon == LASER or soon > 3.5):
+		elif beam and soon < 11 and (weapon == LASER or soon > 3.5):
 			if weapon != LASER: tip = "ЛАЗЕР (%d), НОС НА РАКЕТУ (T)" % _key(s, LASER)
 			elif not s["my_beam"] and s["aim_ok"]: tip = "ОГОНЬ ЛАЗЕРОМ (ЛЕВАЯ КНОПКА)"
 			elif not s["my_beam"]: tip = "НОС НА РАКЕТУ (T), ОГОНЬ ПО МЕТКЕ"
-		elif soon < 5.5:
+		elif soon < 7.5:
 			tip = "РЫВОК: ПОЛНАЯ ТЯГА (Z)" if hold == 5 else "НОС ПОПЕРЁК (ПРОБЕЛ) И ПОЛНАЯ ТЯГА (Z)"
-		elif soon < 9 and coming > antirad and s["decoys_left"] > 0 and s["decoy_wait"] <= 0:
+		elif soon < 11 and coming > antirad and s["decoys_left"] > 0 and s["decoy_wait"] <= 0:
 			tip = "СНИМИТЕ ТЯГУ (X) И БРОСАЙТЕ ЛОВУШКУ (F)" if s["throttle"] > 0 else "БРОСАЙТЕ ЛОВУШКУ (F)"
-		elif soon < 9:
+		elif soon < 11:
 			tip = "НОС ПОПЕРЁК РАКЕТЫ (ПРОБЕЛ), ЖДИТЕ"
 		if tip != "":
 			var tw := f.get_string_size(tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x

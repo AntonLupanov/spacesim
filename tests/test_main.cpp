@@ -751,7 +751,44 @@ static void testCombat() {
     }
     std::printf("снайпер отбился от штурмовика: %d из 16\n", held);
     CHECK(held >= 3, "снайпер беззащитен против штурмовика: %d из 16", held);
-    // Три класса должны быть примерно равны. Старты случайные: на нескольких постоянных счёт зависит от удачи.
+    // Ракеты опасны новичку, а опытного только отвлекают: от залпа он уходит, но тратит на это ход.
+    for (int level = 0; level < 3; ++level) {
+        int fired = 0, came = 0;
+        double moved = 0;
+        for (int k = 0; k < 24; ++k) {
+            Sim s(a.terrain);
+            s.startCanyonApproach(-45000 + 800 * k, 5000 + 150 * k);
+            const Loadout l0 = Loadout::make(presets()[4].hull, presets()[4].weapons), l1 = Loadout::make(presets()[0].hull, presets()[0].weapons);
+            Combat d(s, {}, uint32_t(k + 1), l0, l1);
+            d.enemy.s.r = normalize(s.s.r + normalize(d.enemy.s.r - s.s.r) * 25000) * length(d.enemy.s.r);
+            d.enemy.s.v = s.s.v;
+            for (auto& x : d.f[1].tubes) x.full = false;
+            d.f[1].stock[MISSILE] = d.f[1].slugs = 0;
+            Pilot p1(1);
+            p1.setLevel(level);
+            p1.adapt(l1);
+            Input i1;
+            Command c1;
+            const int had = d.f[0].missiles(MISSILE);
+            while (!d.over() && d.t < 45) {
+                Command c0;
+                c0.radar = true;
+                c0.launch = d.t > 3 && d.t < 3.5;
+                c0.weapon = MISSILE;
+                c0.salvo = 0;
+                p1.control(d, 1 / 60.0, i1, c1);
+                d.step(1 / 60.0, {}, c0, i1, c1);
+            }
+            fired += had - d.f[0].missiles(MISSILE);
+            for (auto& e : d.events) came += e.side == 1 && (e.kind == "debris" || e.kind == "direct");
+            moved += length(d.enemy.s.v - s.s.v) / 24;
+        }
+        std::printf("залп ракетчика, уровень %d: дошло %d из %d, цель набрала %.0f м/с\n", level, came, fired, moved);
+        CHECK(fired >= 90, "залпа не было: %d", fired);
+        CHECK(level ? came < fired * 0.4 : came > fired * 0.45, "уровень %d: дошло %d ракет из %d", level, came, fired);
+        CHECK(!level || moved > 200, "ракеты не отвлекают: %g м/с", moved);
+    }
+    // Снайпер и штурмовик примерно равны, ракетчик слабее: его ракеты не должны решать бой издалека. Старты случайные: на нескольких постоянных счёт зависит от удачи.
     for (int level : {1, 2})
         for (auto [x, y] : {std::pair<int, int>{4, 3}, {4, 0}, {0, 3}}) {
             int won = 0, lost = 0;
@@ -777,7 +814,7 @@ static void testCombat() {
                 lost += d.winner == (swap ? 0 : 1);
             }
             std::printf("равновесие, уровень %d: %s — %s %d : %d\n", level, presets()[size_t(x)].name, presets()[size_t(y)].name, won, lost);
-            CHECK(won >= 4 && lost >= 4, "классы не равны: %d против %d", won, lost);
+            CHECK(x == 4 ? won < lost : won >= 4 && lost >= 4, "соотношение классов нарушено: %d против %d", won, lost);
         }
     // Снаряд рельсотрона прошивает броню, снаряд автопушки она ослабляет.
     double loss[2][2] = {};

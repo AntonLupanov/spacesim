@@ -372,7 +372,7 @@ sim::Vec3 SpaceSim::fight_nose() {
             if (x.owner == 1 && x.seen[0] && x.decoy < 0 && x.closing > 50 && (!m || x.tgo < m->tgo)) m = &x;
         const Vec3 l = sim::normalize(m ? world.s.r - m->s.r : -to), up = sim::normalize(world.s.r);
         // Ближайшее к нынешнему носу направление поперёк; скорость не наращиваем, у земли уходим вверх.
-        Vec3 n = world.forward() - (world.s.v - foe.v) * 0.002 + up * (world.clearance() < 2500 ? 1.5 : 0.1);
+        Vec3 n = world.forward() - (world.s.v - foe.v) * 0.001 + up * (world.clearance() < 2500 ? 1.5 : 0.1);
         n = n - l * sim::dot(n, l);
         if (sim::length(n) < 0.05) n = sim::cross(l, up);
         return sim::normalize(n);
