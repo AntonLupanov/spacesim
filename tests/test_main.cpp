@@ -558,8 +558,8 @@ static void testCombat() {
         }
         double hull = 0;
         bool loud = false;
-        duel(HEAVY, 10000, 30, [&](Combat& d) { hull = d.f[1].hull; loud |= d.f[1].overheated; });
-        std::printf("импульсная пушка глушит на %.1f с; тяжёлый лазер с 10 км за 30 с снял %.2f корпуса, перегрел: %d\n", stunned, 1 - hull, loud);
+        duel(HEAVY, 6000, 30, [&](Combat& d) { hull = d.f[1].hull; loud |= d.f[1].overheated; });
+        std::printf("импульсная пушка глушит на %.1f с; тяжёлый лазер с 6 км за 30 с снял %.2f корпуса, перегрел: %d\n", stunned, 1 - hull, loud);
         CHECK(hull < 0.85 && hull > 0.3, "тяжёлый лазер: %g", hull);
     }
     // Фишка должна работать: тихий режим у ботов с человеческой реакцией не должен явно вредить.

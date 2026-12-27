@@ -119,8 +119,8 @@ const Missile* Combat::shotAt(int side, int weapon, bool atMissile) const {
     return m && (atMissile || (weapon == LASER && m->tgo < par.laserAlert)) ? m : nullptr;
 }
 
-double Combat::spot(int weapon, double dist) const {
-    const double k = (weapon == HEAVY ? par.heavyNear : par.laserNear) / std::max(dist, 1.0);
+double Combat::spot(int weapon, double dist, bool missile) const {
+    const double k = (weapon != HEAVY ? par.laserNear : missile ? par.heavyMissile : par.heavyNear) / std::max(dist, 1.0);
     return dist > range(weapon) ? 0 : std::min(1.0, k * k);
 }
 
@@ -360,7 +360,7 @@ void Combat::shoot(int side, const Command& c, double dt) {
         drain = 1.0 / n;
         Missile& m = missiles[size_t(inc - missiles.data())];
         a.beamTo = m.s.r;
-        if (lineOfSight(own, m.s.r)) m.heat += dt / (heavy ? par.heavyKill : par.laserKill) * (heavy ? spot(HEAVY, length(m.s.r - own)) : power(m.s.r));
+        if (lineOfSight(own, m.s.r)) m.heat += dt / (heavy ? par.heavyKill : par.laserKill) * (heavy ? spot(HEAVY, length(m.s.r - own), true) : power(m.s.r));
         if (m.heat >= 1) {
             say(side, "shotdown", c.weapon, m.s.r);
             if (heavy) a.heavyCharge -= par.heavyShot / n;
@@ -657,8 +657,8 @@ void Pilot::adapt(const Loadout& l) {
         if (steady && l.count[HEAVY] == far) { // издалека лазер почти не жжёт: быстро подходит и тратит заряд вблизи, от штурмовика отходит
             keep = 35000;
             rush = 800;
-            rushTo = 8500;
-            heavyAt = 13000;
+            rushTo = 5000;
+            heavyAt = 8500;
             burnFirst = stand = true;
             returnFire = 5.5;
         }

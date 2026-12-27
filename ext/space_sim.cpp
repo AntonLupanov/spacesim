@@ -130,6 +130,7 @@ void SpaceSim::combat_start(const Dictionary& c, int seed, const Dictionary& min
     num("laser_near", p.laserNear);
     num("laser_alert", p.laserAlert);
     num("heavy_near", p.heavyNear);
+    num("heavy_missile", p.heavyMissile);
     num("heavy_kill", p.heavyKill);
     num("heavy_lock", p.heavyLock);
     num("heavy_shot", p.heavyShot);

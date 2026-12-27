@@ -54,10 +54,11 @@ struct CombatParams {
     double laserHeat = 0.03;                     // тепло стрелка за секунду
     double laserWarm = 0.06;                     // тепло цели за секунду: горячий корабль не спрячется в тишине
     // Тяжёлый лазер: не промахивается, греет корабль, но по ракетам наводится слишком медленно.
-    double heavyRange = 25000, heavyHull = 0.1, heavyWarm = 0.15; // м; доля корпуса и тепла цели за секунду
-    double heavyNear = 10000;                   // м, до этой дальности пятно не расплывается
+    double heavyRange = 25000, heavyHull = 0.12, heavyWarm = 0.15; // м; доля корпуса и тепла цели за секунду
+    double heavyNear = 6000;                     // м, до этой дальности пятно не расплывается
+    double heavyMissile = 10000;                 // м, то же для ракеты: её обшивка тонкая, хватает и расплывшегося пятна
     double heavyKill = 0.8, heavyLock = 1.5, heavyShot = 0.7; // с облучения ракеты; с наведения на неё; доля заряда одного лазера за сбитую
-    double heavyTime = 4, heavyCharge = 40;      // с работы; с полной зарядки
+    double heavyTime = 4, heavyCharge = 25;      // с работы; с полной зарядки
     double heavyCone = 0.05, heavyHeat = 0.05;   // радиан; тепло стрелка за секунду
     // Импульсная пушка: попасть трудно, зато корабль надолго остаётся без управления и активной защиты, и его добивают ракетами.
     int pulses = 10;                             // на одно орудие
@@ -181,7 +182,7 @@ public:
     void step(double dt, Input in0, const Command& c0, Input in1, const Command& c1);
     const Missile* incoming(int side) const;
     const Missile* shotAt(int side, int weapon, bool atMissile) const; // ракета, в которую целится оружие; нет — целится в корабль
-    double spot(int weapon, double dist) const; // какая доля урона лазера доходит до корабля // ближайшая видимая ракета, которая идёт в нас
+    double spot(int weapon, double dist, bool missile = false) const; // какая доля урона лазера доходит до корабля // ближайшая видимая ракета, которая идёт в нас
     Vec3 aim(int side, int weapon = RAIL, bool atMissile = false) const; // куда стрелять, чтобы попасть в цель без тяги
     bool inCone(int side, int weapon, bool atMissile = false) const;     // доведёт ли ствол сам и достанет ли
     bool underFire(int side) const;    // видны ли летящие в нас снаряды
