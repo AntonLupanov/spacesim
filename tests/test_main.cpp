@@ -788,6 +788,33 @@ static void testCombat() {
         CHECK(level ? came < fired * 0.4 : came > fired * 0.45, "уровень %d: дошло %d ракет из %d", level, came, fired);
         CHECK(!level || moved > 200, "ракеты не отвлекают: %g м/с", moved);
     }
+    // Обстрел ракетами издалека не должен быть беспроигрышным: снайпер идёт на сближение.
+    {
+        int won = 0;
+        for (int k = 0; k < 24; ++k) {
+            Sim s(a.terrain);
+            s.startCanyonApproach(-45000 + 20000 * std::fmod(k * 0.618034, 1.0), 4000 + 4000 * std::fmod(k * 0.414214, 1.0));
+            const Loadout l0 = Loadout::make(presets()[4].hull, presets()[4].weapons), l1 = Loadout::make(presets()[0].hull, presets()[0].weapons);
+            Pilot p0(0), p1(1);
+            p0.setLevel(2);
+            p1.setLevel(2);
+            p0.adapt(l0);
+            p1.adapt(l1);
+            p0.hold = 32000;
+            p0.launchRange = p0.fleeRange = 45000;
+            Combat d(s, {}, uint32_t(k + 1), l0, l1);
+            Input i0, i1;
+            Command c0, c1;
+            while (!d.over() && d.t < 400) {
+                p0.control(d, 1 / 60.0, i0, c0);
+                p1.control(d, 1 / 60.0, i1, c1);
+                d.step(1 / 60.0, i0, c0, i1, c1);
+            }
+            won += d.winner == 1;
+        }
+        std::printf("снайпер против обстрела с 32 км: %d из 24\n", won);
+        CHECK(won >= 5, "дальний обстрел снова беспроигрышный: %d из 24", won);
+    }
     // Снайпер и штурмовик примерно равны, ракетчик слабее: его ракеты не должны решать бой издалека. Старты случайные: на нескольких постоянных счёт зависит от удачи.
     for (int level : {1, 2})
         for (auto [x, y] : {std::pair<int, int>{4, 3}, {4, 0}, {0, 3}}) {

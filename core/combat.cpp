@@ -666,6 +666,7 @@ void Pilot::adapt(const Loadout& l) {
             keep = 35000;
             // Дальше 20 км от снаряда успевают уйти маневровыми; импульсной пушке нужно ещё ближе.
             hold = l.count[PULSE] ? 15000 : 20000;
+            chargeTo = 6000;
             if (!l.count[PULSE]) gunRadar = 1;
             if (ace) { // Ас не только убегает, но и отстреливается, а ракетами по одной сбивает штурмовику разгон
                 returnFire = 5.5;
@@ -712,7 +713,7 @@ void Pilot::sneak(const Loadout& l) {
         keep = 35000;
     }
     glide = 100;
-    hold = 0; // подход в тишине сам решает, где остановиться
+    hold = chargeTo = 0; // подход в тишине сам решает, где остановиться
     if (tubes >= 4) radarShot = false; // подсветка выдала бы
 }
 
@@ -786,6 +787,8 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         ahead = std::min(ahead, length(p) - s.cur().radius - s.groundHeight(p, s.t + tt));
     }
     const bool low = ahead < 700;
+    // Издалека ракеты почти так же опасны, а рельсотрон оттуда мажет: стоять под обстрелом невыгодно.
+    if (chargeTo > 0 && th && dist > 27000 && c.f[1 - side].tubes.size() > 2 && c.f[1 - side].load.count[CANNON] < 2) charging = true;
     if (!evade) th = nullptr;
     if (low && (ahead < 100 || !th)) {
         mood = "от земли";
@@ -828,6 +831,11 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         } else if (tg > breakAt && th->decoy < 0 && useGun && me.has(HEAVY) && !me.heavyDrained && luck < skill) {
             burnAt = th; // тяжёлым — издалека, до рывка
         }
+        // До рывка ещё есть время: не ждём ракету, а продолжаем сближаться.
+        if (charging && hide && !burnAt && tg > breakAt + 2 && dist > chargeTo && dot(s.s.v - foe.v, dir) < 700) {
+            want = normalize(dir + up * (ahead < 2500 ? 0.4 : 0.0));
+            hide = false;
+        }
         if (returnFire > 0 && ready && tg > returnFire) {
             mood = "отстрел";
             hide = false;
@@ -846,6 +854,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         const int other = lastRocket == ANTIRAD ? MISSILE : ANTIRAD;
         const bool follow = mixed && sinceLaunch > 1 && sinceLaunch < 8 && me.loaded(other) > 0 && (other == MISSILE || me.painted);
         if (follow) rocket = other;
+        const double rush = charging ? 700 : this->rush, rushTo = charging ? chargeTo : this->rushTo;
         // Рывок к цели: меньше времени на 6–30 км, где достаёт рельсотрон, и тормозит так, чтобы не проскочить.
         const bool rushing = rush > 0 && !(wary && c.f[1 - side].load.count[CANNON] > 1) && me.track.known && lost < 20 && dist > rushTo;
         const double speed = length(vs), alt = clampd((3500 - clear) / 4000, -1, 1);
@@ -854,7 +863,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
         if (keep > 0 && me.track.live && c.f[1 - side].load.count[CANNON] >= scare && dist < keep && opening < -rushed) pressed = 15;
         const double every = chain ? 2 : launchEvery, fleeRange = chain ? 25000 : this->fleeRange;
         const bool flees = pressed > 0;
-        const bool holding = hold > 0 && me.track.known && c.f[1 - side].load.count[CANNON] < 2; // от штурмовика не держится, а убегает
+        const bool holding = hold > 0 && !charging && me.track.known && c.f[1 - side].load.count[CANNON] < 2; // от штурмовика не держится, а убегает
         const double press = flees ? std::min(pressRange, fleePress) : pressRange;
         const bool finishing = finish && stunned; // цель не увернётся и не бросит ловушку
         if (good && dist < (finishing ? 28000 : flees ? std::min(launchRange, fleeRange) : launchRange) && dist > 3000 && (sinceLaunch > every || follow || (finishing && sinceLaunch > 1)) && (!saveRockets || finishing || me.ammo(PULSE) == 0) && me.loaded(rocket) > 0) {
