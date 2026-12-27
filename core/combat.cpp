@@ -654,11 +654,12 @@ void Pilot::adapt(const Loadout& l) {
             combo = 8;
             returnFire = 5.5; // выстрел важнее раннего рывка от ракеты: импульсный снаряд почти всегда один
         }
-        if (steady && l.count[HEAVY] == far) { // издалека лазер почти не жжёт: быстро подходит и тратит заряд вблизи, от штурмовика отходит
+        if (steady && l.count[HEAVY] == far) { // подходит на дальность полного урона, а от штурмовика отходит заранее, чтобы не попасть под автопушки
             keep = 35000;
             rush = 800;
-            rushTo = 5000;
-            heavyAt = 8500;
+            rushTo = 10000;
+            heavyAt = 14000;
+            rushed = 0;
             burnFirst = stand = true;
             returnFire = 5.5;
         }
@@ -666,7 +667,8 @@ void Pilot::adapt(const Loadout& l) {
             keep = 35000;
             // Дальше 20 км от снаряда успевают уйти маневровыми; импульсной пушке нужно ещё ближе.
             hold = l.count[PULSE] ? 15000 : 20000;
-            chargeTo = 6000;
+            chargeTo = l.count[PULSE] ? 9000 : 6000;
+            chargeFirst = l.count[PULSE] > 0; // оглушить проще с малой дистанции
             if (!l.count[PULSE]) gunRadar = 1;
             returnFire = 5.5; // не только убегает, но и отстреливается
             stand = l.count[PULSE] == 0 || ace;
@@ -789,7 +791,7 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
     }
     const bool low = ahead < 700;
     // Издалека ракеты почти так же опасны, а рельсотрон оттуда мажет: стоять под обстрелом невыгодно.
-    if (chargeTo > 0 && th && dist > 27000 && c.f[1 - side].tubes.size() > 2 && c.f[1 - side].load.count[CANNON] < 2) charging = true;
+    if (chargeTo > 0 && (chargeFirst || (th && dist > 27000)) && c.f[1 - side].tubes.size() > 2 && c.f[1 - side].load.count[CANNON] < 2) charging = true;
     if (!evade) th = nullptr;
     if (me.painted) paintedAt = c.t;
     if (!th && swapRockets && me.missiles(ANTIRAD) > 0 && c.t - paintedAt > 20) cmd.load = MISSILE;
