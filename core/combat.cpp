@@ -668,9 +668,9 @@ void Pilot::adapt(const Loadout& l) {
             hold = l.count[PULSE] ? 15000 : 20000;
             chargeTo = 6000;
             if (!l.count[PULSE]) gunRadar = 1;
-            if (ace) { // Ас не только убегает, но и отстреливается, а ракетами по одной сбивает штурмовику разгон
-                returnFire = 5.5;
-                stand = true;
+            returnFire = 5.5; // не только убегает, но и отстреливается
+            stand = l.count[PULSE] == 0 || ace;
+            if (ace) { // ракетами по одной сбивает штурмовику разгон
                 salvo = 1;
                 launchEvery = 7;
                 launchRange = fleeRange = 22000;
@@ -679,6 +679,7 @@ void Pilot::adapt(const Loadout& l) {
     } else if (l.count[CANNON] && tubes < 4) { // идёт вплотную
         standoff = 2000;
         chase = true;
+        if (steady) cannonFire = 5, launchUnder = true; // стреляет и пускает ракеты между рывками
         if (steady) rush = 700; // новичок подходит короткими рывками и долго висит под рельсотроном
         burnTime = 5;
         cruise = 700;
@@ -790,6 +791,41 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
     // Издалека ракеты почти так же опасны, а рельсотрон оттуда мажет: стоять под обстрелом невыгодно.
     if (chargeTo > 0 && th && dist > 27000 && c.f[1 - side].tubes.size() > 2 && c.f[1 - side].load.count[CANNON] < 2) charging = true;
     if (!evade) th = nullptr;
+    if (me.painted) paintedAt = c.t;
+    if (!th && swapRockets && me.missiles(ANTIRAD) > 0 && c.t - paintedAt > 20) cmd.load = MISSILE;
+    // С двумя видами ракет против автопушек: отходит и пускает их чередой, как ракетчик.
+    const bool chain = swapRockets && c.f[1 - side].load.count[CANNON] > 1;
+    const bool good = me.track.known && me.track.error < 2500;
+    // Противорадарную пускаем, только пока радар противника включён.
+    int rocket = me.painted && me.loaded(ANTIRAD) ? ANTIRAD : MISSILE;
+    // Второй вид ракет вдогонку: вместе их труднее отбить.
+    const int other = lastRocket == ANTIRAD ? MISSILE : ANTIRAD;
+    const bool follow = mixed && sinceLaunch > 1 && sinceLaunch < 8 && me.loaded(other) > 0 && (other == MISSILE || me.painted);
+    if (follow) rocket = other;
+    const double rush = charging ? 700 : this->rush, rushTo = charging ? chargeTo : this->rushTo;
+    // Рывок к цели: меньше времени на 6–30 км, где достаёт рельсотрон, и тормозит так, чтобы не проскочить.
+    const bool rushing = rush > 0 && !(wary && c.f[1 - side].load.count[CANNON] > 1) && me.track.known && lost < 20 && dist > rushTo;
+    const double speed = length(vs), alt = clampd((3500 - clear) / 4000, -1, 1);
+    // Штурмовик идёт вплотную (класс корабля виден): отходим, далеко по цели с тягой не стреляем, ракеты бережём для близкой дистанции.
+    const double opening = dot(foe.v - s.s.v, dir);
+    if (!th && keep > 0 && me.track.live && c.f[1 - side].load.count[CANNON] >= scare && dist < keep && opening < -rushed) pressed = 15;
+    const double every = chain ? 2 : launchEvery, fleeRange = chain ? 25000 : this->fleeRange;
+    const bool flees = pressed > 0;
+    const bool holding = hold > 0 && !charging && me.track.known && c.f[1 - side].load.count[CANNON] < 2; // от штурмовика не держится, а убегает
+    const double press = flees ? std::min(pressRange, fleePress) : pressRange;
+    const bool finishing = finish && stunned; // цель не увернётся и не бросит ловушку
+    if ((!th || launchUnder) && !low && good && dist < (finishing ? 28000 : flees ? std::min(launchRange, fleeRange) : launchRange) && dist > 3000 && (sinceLaunch > every || follow || (finishing && sinceLaunch > 1)) && (!saveRockets || finishing || me.ammo(PULSE) == 0) && me.loaded(rocket) > 0) {
+        mood = "пуск";
+        cmd.launch = true;
+        cmd.weapon = rocket;
+        cmd.salvo = finishing ? 0 : chain ? 1 : salvo;
+        sinceLaunch = follow ? 8 : 0;
+        lastRocket = rocket;
+        if (!th) burnLeft = 3; // меняем курс: по пуску нас заметили
+        burnDir = normalize(cross(dir, up) * (int(c.t) % 2 ? 1.0 : -1.0) + up * alt * 0.5);
+    }
+    // Опытный вблизи не прерывает стрельбу ради рывков и держит нос на цели.
+    const bool gunfight = useGun && dist < (rush > 0 ? std::min(cannonRange, rushTo * 1.3) : cannonRange) && me.track.live && me.has(CANNON) && me.heat < 0.8;
     if (low && (ahead < 100 || !th)) {
         mood = "от земли";
         const Vec3 flat = vs - up * vv;
@@ -836,6 +872,13 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             want = normalize(dir + up * (ahead < 2500 ? 0.4 : 0.0));
             hide = false;
         }
+        if (cannonFire > 0 && gunfight && tg > cannonFire) { // автопушкой — до самого рывка
+            mood = "отстрел";
+            hide = false;
+            burnAt = nullptr;
+            want = {};
+            close = true;
+        }
         if (returnFire > 0 && ready && tg > returnFire) {
             mood = "отстрел";
             hide = false;
@@ -843,41 +886,6 @@ void Pilot::decide(const Combat& c, double dt, Input& in, Command& cmd) {
             want = {};
         }
     } else {
-        if (me.painted) paintedAt = c.t;
-        if (swapRockets && me.missiles(ANTIRAD) > 0 && c.t - paintedAt > 20) cmd.load = MISSILE;
-        // С двумя видами ракет против автопушек: отходит и пускает их чередой, как ракетчик.
-        const bool chain = swapRockets && c.f[1 - side].load.count[CANNON] > 1;
-        const bool good = me.track.known && me.track.error < 2500;
-        // Противорадарную пускаем, только пока радар противника включён.
-        int rocket = me.painted && me.loaded(ANTIRAD) ? ANTIRAD : MISSILE;
-        // Второй вид ракет вдогонку: вместе их труднее отбить.
-        const int other = lastRocket == ANTIRAD ? MISSILE : ANTIRAD;
-        const bool follow = mixed && sinceLaunch > 1 && sinceLaunch < 8 && me.loaded(other) > 0 && (other == MISSILE || me.painted);
-        if (follow) rocket = other;
-        const double rush = charging ? 700 : this->rush, rushTo = charging ? chargeTo : this->rushTo;
-        // Рывок к цели: меньше времени на 6–30 км, где достаёт рельсотрон, и тормозит так, чтобы не проскочить.
-        const bool rushing = rush > 0 && !(wary && c.f[1 - side].load.count[CANNON] > 1) && me.track.known && lost < 20 && dist > rushTo;
-        const double speed = length(vs), alt = clampd((3500 - clear) / 4000, -1, 1);
-        // Штурмовик идёт вплотную (класс корабля виден): отходим, далеко по цели с тягой не стреляем, ракеты бережём для близкой дистанции.
-        const double opening = dot(foe.v - s.s.v, dir);
-        if (keep > 0 && me.track.live && c.f[1 - side].load.count[CANNON] >= scare && dist < keep && opening < -rushed) pressed = 15;
-        const double every = chain ? 2 : launchEvery, fleeRange = chain ? 25000 : this->fleeRange;
-        const bool flees = pressed > 0;
-        const bool holding = hold > 0 && !charging && me.track.known && c.f[1 - side].load.count[CANNON] < 2; // от штурмовика не держится, а убегает
-        const double press = flees ? std::min(pressRange, fleePress) : pressRange;
-        const bool finishing = finish && stunned; // цель не увернётся и не бросит ловушку
-        if (good && dist < (finishing ? 28000 : flees ? std::min(launchRange, fleeRange) : launchRange) && dist > 3000 && (sinceLaunch > every || follow || (finishing && sinceLaunch > 1)) && (!saveRockets || finishing || me.ammo(PULSE) == 0) && me.loaded(rocket) > 0) {
-            mood = "пуск";
-            cmd.launch = true;
-            cmd.weapon = rocket;
-            cmd.salvo = finishing ? 0 : chain ? 1 : salvo;
-            sinceLaunch = follow ? 8 : 0;
-            lastRocket = rocket;
-            burnLeft = 3; // меняем курс: по пуску нас заметили
-            burnDir = normalize(cross(dir, up) * (int(c.t) % 2 ? 1.0 : -1.0) + up * alt * 0.5);
-        }
-        // Опытный вблизи не прерывает стрельбу ради рывков и держит нос на цели.
-        const bool gunfight = useGun && dist < (rush > 0 ? std::min(cannonRange, rushTo * 1.3) : cannonRange) && me.track.live && me.has(CANNON) && me.heat < 0.8;
         // Рельсотрон заряжен и цель видна: выстрел важнее манёвра. Пока он заряжается, отходим.
         const bool shoot = keep > 0 && useGun && me.track.live && me.has(RAIL) && me.gunWait(RAIL) < 1.5 && me.ammo(RAIL) > 0 && dist < gunRange && me.heat < 0.8
             && (!me.track.burning || c.f[1 - side].stun > 0 || (dist < press && me.ammo(RAIL) > 4));

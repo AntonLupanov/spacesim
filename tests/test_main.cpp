@@ -788,6 +788,15 @@ static void testCombat() {
         CHECK(level ? came < fired * 0.4 : came > fired * 0.45, "уровень %d: дошло %d ракет из %d", level, came, fired);
         CHECK(!level || moved > 200, "ракеты не отвлекают: %g м/с", moved);
     }
+    // Между уклонениями стреляют все, у кого есть чем, кроме новичков.
+    for (int level = 0; level < 3; ++level) {
+        Pilot sniper(0), stormer(0);
+        sniper.setLevel(level);
+        stormer.setLevel(level);
+        sniper.adapt(Loadout::make(presets()[0].hull, presets()[0].weapons));
+        stormer.adapt(Loadout::make(presets()[3].hull, presets()[3].weapons));
+        CHECK((sniper.returnFire > 0) == (level > 0) && (stormer.cannonFire > 0) == (level > 0) && stormer.launchUnder == (level > 0), "уровень %d: отстрел между уклонениями не у того", level);
+    }
     // Обстрел ракетами издалека не должен быть беспроигрышным: снайпер идёт на сближение.
     {
         int won = 0;
