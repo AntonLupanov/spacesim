@@ -25,6 +25,7 @@ const HELP_FIGHT := """Бой
 В тихом режиме (G) вас видно только с 15 км, но копится тепло. Радар видит и тихий корабль до 120 км.
 Пропав, смените курс: ракета найдёт вас, если расчёт противника ошибся меньше чем на 4 км.
 Клавиши 1–4 — установленное оружие, список справа внизу. Ещё раз на ракеты: залпом или по одной.
+Залп берёт по ракете из каждой заряженной шахты. Квадраты в списке — шахты: закрашен — готова, число — секунды зарядки (40 с после пуска).
 Рельсотрон — цель без тяги, до 60 км. Импульсная пушка — до 25 км, отключает управление и КАЗ на 16 с: добивайте ракетами.
 Тяжёлый лазер — до 25 км, в полную силу до 12 км, хватает на 8 с. Сбивает и ракету (Tab): держите нос на ней 1,5 с. Заряжается 20 с. Любой лазер греет: перегретый не спрячется в тишине.
 Лазер — взрывает ракеты ближе 8 км: две одновременно отобьёт, от трёх уклоняйтесь. По кораблю бьёт с 2,5 км почти как автопушка.
@@ -117,19 +118,35 @@ func _rocket() -> bool:
 func _left(a: Dictionary) -> String:
 	var w: int = a["weapon"]
 	if w == MISSILE or w == ANTIRAD:
-		if a["left"] <= 0: return "нет"
-		var mode := "залп" if salvo_all else "по одной"
-		return "%d, %s" % [a["left"], "%s %d" % [mode, a["loaded"]] if a["loaded"] > 0 else "зарядка %.0f с" % ceilf(a["wait"])]
+		return "%d" % a["left"] if a["left"] > 0 else "нет" # рядом рисуются шахты
 	if a["charge"] >= 0:
 		return "%.0f %%%s" % [a["charge"] * 100, ", копится" if a["drained"] else ""]
 	return "%d%s" % [a["left"], _wait(a["wait"])]
 
+# Шахты по одной: закрашена — готова, с числом — секунды до готовности, пустая рамка — ракет больше нет.
+func _tubes(p: Vector2, a: Dictionary) -> void:
+	for t in a["tubes"]:
+		var box := Rect2(p.x, p.y, 20, 15)
+		if t == 0: draw_rect(box, GREEN)
+		else: draw_rect(box, Color(AMBER if t > 0 else GREEN, 0.7 if t > 0 else 0.3), false, 1.0)
+		if t > 0: _text(Vector2(p.x + (3 if t > 9 else 6), p.y + 12), "%.0f" % ceilf(t), AMBER, 12)
+		p.x += 24
+
+# Сколько ракет уйдёт по нажатию.
+func _shot(a: Dictionary) -> String:
+	if a["left"] <= 0: return "Ракет нет"
+	if a["loaded"] <= 0: return "Шахты заряжаются, ещё %.0f с" % ceilf(a["wait"])
+	if not salvo_all: return "По одной"
+	return "Залп %d" % a["loaded"] + (" из %d" % a["count"] if a["loaded"] < a["count"] else "")
+
 # Что мешает выстрелить из выбранного оружия.
 func _weapon_state(s: Dictionary, dist: float, live: bool) -> String:
 	if weapon == ANTIRAD:
-		return "Радар противника включён: ПУСК" if s["painted"] else "Ждите, пока он включит радар"
+		if _arm(s)["loaded"] <= 0: return _shot(_arm(s))
+		return "%s, %s" % [_shot(_arm(s)), "радар включён: ПУСК" if s["painted"] else "ждите его радар"]
 	if weapon == MISSILE:
-		return "Дальность для пуска: %s" % ("далеко" if dist > 40000 else "хорошая" if dist < 30000 else "средняя")
+		if _arm(s)["loaded"] <= 0: return _shot(_arm(s))
+		return "%s, дальность %s" % [_shot(_arm(s)), "далеко" if dist > 40000 else "хорошая" if dist < 30000 else "средняя"]
 	if _arm(s)["drained"]:
 		return "Лазер разряжен"
 	if _arm(s)["left"] <= 0:
@@ -301,6 +318,7 @@ func _draw_fight() -> void:
 		var wc := Color.WHITE if on else Color(GREEN, 0.75)
 		_text(Vector2(x, y + 222 + i * 22), "%d  %s%s" % [i + 1, a["name"], " x%d" % a["count"] if a["count"] > 1 else ""], wc, 15)
 		_text(Vector2(x + 186, y + 222 + i * 22), _left(a), wc, 15)
+		if a.has("tubes"): _tubes(Vector2(x + 208, y + 209 + i * 22), a)
 	if s["winner"] < 0:
 		var st := _weapon_state(s, dist, live)
 		_text(Vector2(x, y + 312), st, GREEN if st.ends_with("ОГОНЬ") or st.ends_with("хорошая") else AMBER, 15)

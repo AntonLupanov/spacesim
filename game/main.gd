@@ -319,6 +319,13 @@ func _hold(h: int) -> void:
 	hold = 0 if hold == h else h
 	steer = Vector2.ZERO
 
+# F11 работает везде, и в меню: там нажатия иначе забирают кнопки.
+func _input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_F11:
+		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		get_viewport().set_input_as_handled()
+
 func _unhandled_input(e: InputEvent) -> void:
 	if menu.visible:
 		if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE and menu.back.visible:
@@ -395,9 +402,6 @@ func _unhandled_input(e: InputEvent) -> void:
 				throttle = 0
 			KEY_R: _restart()
 			KEY_F1: hud.show_help = not hud.show_help
-			KEY_F11:
-				var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
 			KEY_ESCAPE:
 				_menu(true)
 
@@ -408,6 +412,7 @@ func _weapon(n: int) -> void:
 	var w: int = fs["arms"][n]["weapon"]
 	if w == weapon and (w == MISSILE or w == ANTIRAD):
 		salvo_all = not salvo_all
+		hud.say("Ракеты: %s" % ("залпом из всех готовых шахт" if salvo_all else "по одной за нажатие"), hud.GREEN)
 	weapon = w
 
 # Все шахты — выбранным видом ракет, а если он уже везде, то другим.
@@ -596,7 +601,11 @@ func _fight_view(dt: float) -> void:
 			rockets[e["side"]] += 1
 			if rockets[e["side"]] > 1: continue
 		_event(e)
-	if rockets[0] > 0: hud.say("Пуск, ракет: %d" % rockets[0], hud.GREEN)
+	if rockets[0] > 0:
+		var late := 0 # шахты, которые ещё заряжались и в залп не попали
+		for a in fs["arms"]:
+			if a["weapon"] == weapon and salvo_all: late = a["count"] - rockets[0]
+		hud.say("Пуск, ракет: %d%s" % [rockets[0], ", остальные шахты ещё заряжаются" if late > 0 else ""], hud.GREEN)
 	if rockets[1] > 0: hud.say("Противник пустил ракеты: %d" % rockets[1], hud.RED)
 	fview.own = sim.ship_basis()
 	fview.update(fs, dt)

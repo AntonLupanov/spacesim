@@ -245,6 +245,12 @@ Dictionary SpaceSim::combat_state() {
         x["left"] = me.ammo(w);
         x["loaded"] = rocket ? me.loaded(w) : 0;
         x["wait"] = rocket ? me.tubeWait(w) : beam || w == sim::CANNON ? 0.0 : me.gunWait(w);
+        if (rocket) { // по шахтам: 0 — готова, больше нуля — секунды зарядки, -1 — пуста
+            Array tubes;
+            for (const sim::Tube& t : me.tubes)
+                if (t.type == w) tubes.push_back(t.full ? t.wait : -1.0);
+            x["tubes"] = tubes;
+        }
         x["charge"] = beam ? (w == sim::HEAVY ? me.heavyCharge : me.charge) : -1.0;
         x["drained"] = w == sim::HEAVY ? me.heavyDrained : w == sim::LASER && me.drained;
         arms.push_back(x);
