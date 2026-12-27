@@ -51,7 +51,7 @@ if(SPACESIM_EXT AND CMAKE_HOST_WIN32)
   set(GODOT_SCRIPT "${CMAKE_SOURCE_DIR}/tools/win/godot.cmake")
   add_custom_command(OUTPUT "${GODOT_EXE}"
     COMMAND ${CMAKE_COMMAND} "-DDIR=${GODOT_DIR}" -P "${GODOT_SCRIPT}" VERBATIM)
-  file(GLOB GAME_FILES CONFIGURE_DEPENDS game/*.gd game/*.tscn game/*.gdshader game/*.godot game/*.gdextension game/textures/*.png game/textures/*.import)
+  file(GLOB GAME_FILES CONFIGURE_DEPENDS game/*.gd game/*.tscn game/*.gdshader game/*.godot game/*.gdextension game/textures/*.png game/textures/*.import game/cockpit/*)
   set(IMPORTED "${CMAKE_BINARY_DIR}/game_import.stamp")
   add_custom_command(OUTPUT "${IMPORTED}"
     COMMAND "${GODOT_EXE}" --headless --path "${CMAKE_SOURCE_DIR}/game" --import

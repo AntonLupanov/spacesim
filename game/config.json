@@ -26,5 +26,5 @@
     "kaz_range": 150, "debris": 0.35
   },
   "controls": { "mouse_sensitivity": 1.0, "invert_y": false, "ws": "vertical" },
-  "view": { "fov": 70, "terrain_detail": 2.6, "terrain_cache": 2048, "shadow_distance": 16000, "shadow_size": 8192, "ssao": true, "vsync": true }
+  "view": { "cockpit": true, "fov": 70, "terrain_detail": 2.6, "terrain_cache": 2048, "shadow_distance": 16000, "shadow_size": 8192, "ssao": true, "vsync": true }
 }

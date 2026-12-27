@@ -15,6 +15,8 @@ var steer := Vector2.ZERO # отклонение мыши
 var steering := false
 var salvo_all := true
 var fight := {} # пусто — боя нет
+var glass := false # только метки: остальное показывают приборы кабины
+var outside := false # вид снаружи: рамы с огнями нет, поэтому рисуем стрелки к целям за краем
 var feed := [] # [текст, цвет, время появления]
 const GREEN := Color(0.55, 1.0, 0.7)
 const AMBER := Color(1.0, 0.75, 0.3)
@@ -44,11 +46,14 @@ W/S вверх/вниз, A/D влево/вправо, H/N вперёд/наза�
 Правая кнопка — осмотр, C — вид снаружи (с правой кнопкой колесо меняет дальность)
 5 нос по скорости, 6 против скорости, 7 вверх, 0 или движение мыши — сам
 K — гашение вращения, O — скорость: поверхность / орбита, . и , — ускорение времени
-R — заново, M — бой / свободный полёт, F1 — скрыть подсказку, F11 — весь экран
+R — заново, M — бой / свободный полёт, F1 — скрыть подсказку, F2 — кабина с приборами или старый экран, F11 — весь экран
 Esc — меню, выбор корабля и оружия"""
 
 func _text(p: Vector2, s: String, c := GREEN, size := 18) -> void:
-	draw_string(get_theme_default_font(), p, s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, c)
+	write(self, p, s, c, size)
+
+func write(on: CanvasItem, p: Vector2, s: String, c := GREEN, size := 18) -> void:
+	on.draw_string(get_theme_default_font(), p, s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, c)
 
 func _marker(dir: Vector3, c: Color, retro := false) -> void:
 	if cam == null or dir.length() < 0.5:
@@ -174,7 +179,58 @@ func _key(s: Dictionary, w: int) -> int:
 		if s["arms"][i]["weapon"] == w: return i + 1
 	return 0
 
+# Ракеты в подлёте: сколько, когда ближайшая и что делать прямо сейчас.
+func threat(s: Dictionary) -> Dictionary:
+	var soon := 1e9
+	var coming := 0
+	var antirad := 0
+	for m in s.get("missiles", []):
+		if m["mine"] or m["fooled"]: continue # обманутая ракета больше не угроза
+		coming += 1
+		if m["antirad"]: antirad += 1
+		if m["tgo"] > 0: soon = minf(soon, m["tgo"])
+	var tip := ""
+	if coming > 0:
+		# Одну-две ракеты встречает лазер, от остальных ловушка и рывок.
+		var beam: bool = s["has_laser"] and not s["drained"] and s["charge"] > 0.3 and coming < 3
+		if antirad > 0 and s["radar"]:
+			tip = "ИДЁТ НА РАДАР: ВЫКЛЮЧИТЕ (Y) И МЕНЯЙТЕ КУРС"
+		elif beam and soon < 11 and (weapon == LASER or soon > 3.5):
+			if weapon != LASER: tip = "ЛАЗЕР (%d), НОС НА РАКЕТУ (T)" % _key(s, LASER)
+			elif not s["my_beam"] and s["aim_ok"]: tip = "ОГОНЬ ЛАЗЕРОМ (ЛЕВАЯ КНОПКА)"
+			elif not s["my_beam"]: tip = "НОС НА РАКЕТУ (T), ОГОНЬ ПО МЕТКЕ"
+		elif soon < 7.5:
+			tip = "РЫВОК: ПОЛНАЯ ТЯГА (Z)" if hold == 5 else "НОС ПОПЕРЁК (ПРОБЕЛ) И ПОЛНАЯ ТЯГА (Z)"
+		elif soon < 11 and coming > antirad and s["decoys_left"] > 0 and s["decoy_wait"] <= 0:
+			tip = "СНИМИТЕ ТЯГУ (X) И БРОСАЙТЕ ЛОВУШКУ (F)" if s["throttle"] > 0 else "БРОСАЙТЕ ЛОВУШКУ (F)"
+		elif soon < 11:
+			tip = "НОС ПОПЕРЁК РАКЕТЫ (ПРОБЕЛ), ЖДИТЕ"
+	return {"coming": coming, "soon": soon, "tip": tip}
+
+# Готовность выбранного оружия одним-двумя словами: для прибора в кабине.
+func fire_state(s: Dictionary) -> String:
+	var a := _arm(s)
+	if s["stun"] > 0: return "НЕТ УПРАВЛЕНИЯ"
+	if a["left"] <= 0 and a["charge"] < 0: return "ПУСТО"
+	if _rocket():
+		if a["loaded"] <= 0: return "ЗАРЯДКА %.0f С" % ceilf(a["wait"])
+		if weapon == ANTIRAD and not s["painted"]: return "ЖДИТЕ ЕГО РАДАР"
+		if s["foe_pos"].length() > 40000: return "ДАЛЕКО"
+		if not salvo_all: return "ПУСК"
+		return "ЗАЛП %d" % a["loaded"] + (" ИЗ %d" % a["count"] if a["loaded"] < a["count"] else "")
+	if a["drained"]: return "РАЗРЯЖЕН"
+	if a["wait"] > 0: return "ЗАРЯДКА %.0f С" % ceilf(a["wait"])
+	if s["aim_dist"] > s["gun_range"]: return "ДАЛЕКО"
+	if not s["foe_live"] and not s["aim_missile"]: return "ЦЕЛЬ НЕ ВИДНА"
+	if not s["aim_ok"]: return "НАВЕДИТЕ НОС"
+	if s["aim_missile"]: return "ОГОНЬ"
+	if (weapon == RAIL or weapon == PULSE) and s["foe_burning"] and s["foe_stun"] <= 0: return "ЦЕЛЬ ПОД ТЯГОЙ"
+	if (weapon == LASER or weapon == HEAVY) and s["spot"] <= 0.5: return "УРОН %.0f %%" % (s["spot"] * 100)
+	if weapon == CANNON and s["foe_pos"].length() > 5000: return "РАЗБРОС ВЕЛИК"
+	return "ОГОНЬ"
+
 func _draw_fight() -> void:
+	var arrows := outside or not glass # из кабины сторону показывают огни рамы и радар
 	var s := fight
 	var foe: Vector3 = s["foe_pos"]
 	var dist := foe.length()
@@ -202,14 +258,20 @@ func _draw_fight() -> void:
 				var r: float = s["foe_error"] / maxf(dist, 1.0) * size.y / 2 / tan(deg_to_rad(cam.fov / 2))
 				if r > 18 and r < size.x:
 					draw_arc(p, r, 0, TAU, 96, Color(AMBER, 0.6), 1.5, true)
-		else:
+		elif arrows:
 			_arrow(p, c)
 		var tx := clampf(p.x + 22, 20, size.x - 270)
 		var ty := clampf(p.y, 60, size.y - 80)
-		_text(Vector2(tx, ty), "Противник %s" % _km(dist), c, 16)
-		if live:
+		if glass and at[1]: # на стекле только главное: дальность и сближение
+			_text(Vector2(tx, ty), _km(dist), c, 20)
+			_text(Vector2(tx, ty + 22), "ОГЛУШЁН %.0f с" % ceilf(s["foe_stun"]) if s["foe_stun"] > 0 else "%+.0f м/с" % s["foe_closing"] if live else "не видно %.0f с" % s["foe_age"], c, 18)
+		if glass:
+			pass
+		elif live:
+			_text(Vector2(tx, ty), "Противник %s" % _km(dist), c, 16)
 			_text(Vector2(tx, ty + 19), "%s, сближение %+.0f м/с" % ["ОГЛУШЁН %.0f с" % ceilf(s["foe_stun"]) if s["foe_stun"] > 0 else "маневрирует" if s["foe_burning"] else "без тяги", s["foe_closing"]], c, 14)
 		else:
+			_text(Vector2(tx, ty), "Противник %s" % _km(dist), c, 16)
 			_text(Vector2(tx, ty + 19), "расчёт, не видно %.0f с, ошибка до %s" % [s["foe_age"], _km(s["foe_error"])], c, 14)
 	var beam_gun := weapon == LASER or weapon == HEAVY
 	if s["winner"] < 0 and not _rocket() and s["aim_dist"] < s["gun_range"] and (not beam_gun or s["aim_missile"] or live):
@@ -227,9 +289,6 @@ func _draw_fight() -> void:
 				elif (weapon == LASER or weapon == HEAVY) and s["aim_heat"] > 0: # сколько осталось до взрыва
 					draw_arc(ap, 19, -PI / 2, -PI / 2 + TAU * s["aim_heat"], 32, AMBER, 4, true)
 				_text(ap + Vector2(-62, -26), "НАВЕДЕНИЕ" if weapon == HEAVY and s["aim_lock"] < 1 else "СБИТЬ РАКЕТУ", ac, 15)
-	var soon := 1e9
-	var coming := 0
-	var antirad := 0
 	for m in s["missiles"]:
 		var at := _place(m["pos"])
 		var p: Vector2 = at[0]
@@ -237,35 +296,21 @@ func _draw_fight() -> void:
 		var mc := GREEN if m["mine"] else RED
 		if not m["mine"]:
 			mc = Color(RED, 0.4) if m["fooled"] else RED # обманутая ракета больше не цель
-			if not m["fooled"]: coming += 1
-			if m["antirad"]: antirad += 1
-			if tgo > 0 and not m["fooled"]: soon = minf(soon, tgo)
 		if at[1]:
 			draw_polyline(PackedVector2Array([p + Vector2(0, -9), p + Vector2(8, 6), p + Vector2(-8, 6), p + Vector2(0, -9)]), mc, 2, true)
-		elif not m["mine"]:
+		elif not m["mine"] and arrows:
 			_arrow(p, mc)
-		if tgo > 0 and (at[1] or not m["mine"]):
+		if tgo > 0 and (at[1] or (not m["mine"] and arrows)):
 			_text(p + Vector2(12, 14), "%.0f с" % tgo, mc, 14)
-	if coming > 0:
-		var t := "РАКЕТ В ПОДЛЁТЕ: %d" % coming + (", ближайшая через %.0f с" % soon if soon < 1e8 else "")
+	if glass: return
+	var danger := threat(s)
+	if danger["coming"] > 0:
+		var soon: float = danger["soon"]
+		var t := "РАКЕТ В ПОДЛЁТЕ: %d" % danger["coming"] + (", ближайшая через %.0f с" % soon if soon < 1e8 else "")
 		var f := get_theme_default_font()
 		var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
 		draw_rect(Rect2(size.x / 2 - w / 2 - 14, 18, w + 28, 40), Color(0.35, 0, 0, 0.7))
-		# Что делать прямо сейчас. Одну-две ракеты встречает лазер, от остальных ловушка и рывок.
-		var tip := ""
-		var beam: bool = s["has_laser"] and not s["drained"] and s["charge"] > 0.3 and coming < 3
-		if antirad > 0 and s["radar"]:
-			tip = "ИДЁТ НА РАДАР: ВЫКЛЮЧИТЕ (Y) И МЕНЯЙТЕ КУРС"
-		elif beam and soon < 11 and (weapon == LASER or soon > 3.5):
-			if weapon != LASER: tip = "ЛАЗЕР (%d), НОС НА РАКЕТУ (T)" % _key(s, LASER)
-			elif not s["my_beam"] and s["aim_ok"]: tip = "ОГОНЬ ЛАЗЕРОМ (ЛЕВАЯ КНОПКА)"
-			elif not s["my_beam"]: tip = "НОС НА РАКЕТУ (T), ОГОНЬ ПО МЕТКЕ"
-		elif soon < 7.5:
-			tip = "РЫВОК: ПОЛНАЯ ТЯГА (Z)" if hold == 5 else "НОС ПОПЕРЁК (ПРОБЕЛ) И ПОЛНАЯ ТЯГА (Z)"
-		elif soon < 11 and coming > antirad and s["decoys_left"] > 0 and s["decoy_wait"] <= 0:
-			tip = "СНИМИТЕ ТЯГУ (X) И БРОСАЙТЕ ЛОВУШКУ (F)" if s["throttle"] > 0 else "БРОСАЙТЕ ЛОВУШКУ (F)"
-		elif soon < 11:
-			tip = "НОС ПОПЕРЁК РАКЕТЫ (ПРОБЕЛ), ЖДИТЕ"
+		var tip: String = danger["tip"]
 		if tip != "":
 			var tw := f.get_string_size(tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
 			draw_rect(Rect2(size.x / 2 - tw / 2 - 12, 62, tw + 24, 32), Color(0, 0, 0, 0.6))
@@ -365,12 +410,15 @@ func _draw() -> void:
 		draw_line(c + Vector2(5, 0), c + Vector2(16, 0), Color.WHITE, 2, true)
 		draw_line(c + Vector2(0, 5), c + Vector2(0, 12), Color.WHITE, 2, true)
 	if steering: # куда и насколько сильно отклонена мышь
-		var o := size / 2
+		var o := Vector2(size.x / 2, size.y * (0.37 if glass and not outside else 0.5)) # вокруг носа
 		var tip := o + steer * size.y * 0.25
 		draw_arc(o, size.y * 0.25, 0, TAU, 96, Color(1, 1, 1, 0.07), 1, true)
 		if steer.length() > 0.05:
 			draw_line(o, tip, Color(1, 1, 1, 0.25), 1.5, true)
 		draw_arc(tip, 5, 0, TAU, 16, Color(1, 1, 1, 0.7), 1.5, true)
+	if not fight.is_empty():
+		_draw_fight()
+	if glass: return
 	draw_rect(Rect2(14, 14, 330, 24 + 24 * lines.size()), Color(0, 0, 0, 0.45))
 	for i in lines.size():
 		_text(Vector2(26, 40 + i * 24), lines[i], RED if lines[i].begins_with("!") else GREEN)
@@ -378,8 +426,6 @@ func _draw() -> void:
 	draw_rect(Rect2(x - 12, 14, 328, 20 + 22 * info.size()), Color(0, 0, 0, 0.45))
 	for i in info.size():
 		_text(Vector2(x, 38 + i * 22), info[i], Color(0.75, 0.85, 0.95), 16)
-	if not fight.is_empty():
-		_draw_fight()
 	var now := Time.get_ticks_msec()
 	var row := 0
 	for f in feed:
@@ -387,14 +433,3 @@ func _draw() -> void:
 		if age < 9:
 			_text(Vector2(26, 330 + row * 22), f[0], Color(f[1], clampf(9 - age, 0, 1)), 16)
 			row += 1
-	if show_help:
-		var h := ((HELP_FIGHT if not fight.is_empty() else "") + HELP).split("\n")
-		var y := size.y - 24 - h.size() * 21
-		draw_rect(Rect2(14, y - 8, 720, 16 + h.size() * 21), Color(0, 0, 0, 0.5))
-		for i in h.size():
-			_text(Vector2(26, y + 12 + i * 21), h[i], Color(0.8, 0.85, 0.9), 15)
-	if message != "":
-		var f := get_theme_default_font()
-		var w := f.get_string_size(message, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
-		draw_rect(Rect2(size.x / 2 - w / 2 - 20, size.y * 0.3 - 36, w + 40, 52), Color(0, 0, 0, 0.6))
-		_text(Vector2(size.x / 2 - w / 2, size.y * 0.3), message, AMBER, 30)

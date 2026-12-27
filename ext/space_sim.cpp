@@ -441,6 +441,7 @@ Dictionary SpaceSim::telemetry() const {
     d["periapsis"] = o.periapsis - b.radius;
     d["apoapsis"] = o.apoapsis < 0 ? -1.0 : o.apoapsis - b.radius;
     d["period"] = o.period;
+    d["radius"] = b.radius;
     d["delta_v"] = world.deltaV();
     d["g"] = world.feltG;
     d["impact_speed"] = world.impactSpeed;

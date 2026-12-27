@@ -9,6 +9,9 @@ var cam: Camera3D
 var rig: Node3D # корабль, камера и небесные тела: внутри него координаты относительно корабля
 var sun_shown := Vector3.ZERO
 var hud: Control
+var overlay: Control # справка и сообщения поверх всего
+var cockpit: TextureRect
+var cabin := true # приборы кабины; иначе старый экран с текстом
 var sun: DirectionalLight3D
 var env: Environment
 var sky_mat: ShaderMaterial
@@ -155,6 +158,18 @@ func _ready() -> void:
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(hud)
 	hud.cam = cam
+	cabin = view.get("cockpit", true)
+	cockpit = TextureRect.new()
+	cockpit.set_script(load("res://cockpit.gd"))
+	cockpit.game = self
+	cockpit.hud = hud
+	layer.add_child(cockpit)
+	overlay = Control.new()
+	overlay.set_script(load("res://overlay.gd"))
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.hud = hud
+	layer.add_child(overlay)
 	_make_far()
 	duel_seed = int(Time.get_unix_time_from_system()) % 100000
 	fight = cfg.get("start", {}).get("mode", "combat") == "combat"
@@ -302,6 +317,8 @@ func _menu(on: bool) -> void:
 	menu.visible = on
 	menu.back.visible = true
 	hud.visible = not on
+	overlay.visible = not on
+	if on: cockpit.set_shown(false)
 	armed = false
 	_capture(not on)
 
@@ -315,9 +332,12 @@ func _capture(on: bool) -> void:
 	steer = Vector2.ZERO
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on else Input.MOUSE_MODE_VISIBLE
 
+const NOSE := ["ручной", "по скорости", "против скорости", "вверх", "на цель (T)", "поперёк ракеты (Пробел)", "гасить скорость к противнику (V)"]
+
 func _hold(h: int) -> void:
 	hold = 0 if hold == h else h
 	steer = Vector2.ZERO
+	if cabin: hud.say("Нос: " + NOSE[hold], hud.GREEN) # старый экран показывает это сам
 
 # F11 работает везде, и в меню: там нажатия иначе забирают кнопки.
 func _input(e: InputEvent) -> void:
@@ -402,6 +422,7 @@ func _unhandled_input(e: InputEvent) -> void:
 				throttle = 0
 			KEY_R: _restart()
 			KEY_F1: hud.show_help = not hud.show_help
+			KEY_F2: cabin = not cabin
 			KEY_ESCAPE:
 				_menu(true)
 
@@ -557,7 +578,7 @@ func _view(dt: float, force_path: bool) -> void:
 		cam.basis = look
 	else:
 		cam.position = b * Vector3(0, 1.9, -6.2)
-		cam.basis = b * Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
+		cam.basis = b * Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch + (cockpit.TILT if cabin else 0.0))
 	if shake > 0.01:
 		cam.basis *= Basis.from_euler(Vector3(randf() - 0.5, randf() - 0.5, randf() - 0.5) * shake * 0.05)
 		shake *= exp(-3.0 * dt)
@@ -588,6 +609,11 @@ func _view(dt: float, force_path: bool) -> void:
 		hud.path = sim.forecast(1800, 220)
 		hud.impact = sim.get_impact_time()
 	_hud(d, b)
+	hud.glass = cabin
+	hud.outside = chase
+	var inside := cabin and not chase and hud.visible
+	if cockpit.visible != inside: cockpit.set_shown(inside)
+	cockpit.update(dt, cam.basis, b, d, sv)
 
 const SYS := ["сканер", "двигатель", "радиаторы", "пусковая"]
 
@@ -691,7 +717,7 @@ func _hud(d: Dictionary, b: Basis) -> void:
 	var r := PackedStringArray()
 	r.append("%s, время x%.0f" % [d["body"], WARPS[warp_i]])
 	r.append("Гашение вращения: %s" % ("вкл" if damp else "ВЫКЛ"))
-	r.append("Управление: бот" if sim.get_bot() else "Нос: %s" % ["ручной", "по скорости", "против скорости", "вверх", "на цель (T)", "поперёк ракеты (Пробел)", "гасить скорость к противнику (V)"][hold])
+	r.append("Управление: бот" if sim.get_bot() else "Нос: %s" % NOSE[hold])
 	if d.has("canyon_s"):
 		var s: float = d["canyon_s"]
 		r.append("До ущелья %s" % _len(-s) if s < 0 else "Ущелье: пройдено %s из 70 км" % _len(s))
@@ -754,6 +780,7 @@ func _shots() -> void:
 		menu.visible = true
 		menu._pick(1, 2)
 		hud.visible = false
+		overlay.visible = false
 		for i in 4: await get_tree().process_frame
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("%s/menu.png" % shots_dir)
